@@ -22,7 +22,7 @@
 	<property name="poi.version" value="5.5.1" />
 	<property name="xmlbeans.version" value="5.4.1" />
 	<property name="zip4j.version" value="2.11.6" />
-	<property name="kdbx.version" value="26.1.12" />
+	<property name="kdbx.version" value="26.1.13" />
 	<property name="csv.version" value="26.1.16" />
 	<property name="json.version" value="26.2.20" />
 	<property name="vcf.version" value="26.1.9" />
