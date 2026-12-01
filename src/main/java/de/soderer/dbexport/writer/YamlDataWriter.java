@@ -2,20 +2,27 @@ package de.soderer.dbexport.writer;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZonedDateTime;
+import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 
-import de.soderer.utilities.DateUtilities;
 import de.soderer.yaml.YamlWriter;
 import de.soderer.yaml.data.YamlMapping;
 
 /**
  * Writer for YAML data (a sequence of mappings).
  */
-public class YamlDataWriter extends AbstractTextDataWriter {
+public class YamlDataWriter implements DataWriter {
+	/**
+	 * Character encoding of the output.
+	 */
+	protected Charset encoding = StandardCharsets.UTF_8;
+
 	private YamlWriter yamlWriter = null;
 	private List<String> columnNames = null;
 
@@ -23,8 +30,17 @@ public class YamlDataWriter extends AbstractTextDataWriter {
 	 * Creates the writer with ISO 8601 date formats.
 	 */
 	public YamlDataWriter() {
-		dateFormatPattern = DateUtilities.ISO_8601_DATE_FORMAT_NO_TIMEZONE;
-		dateTimeFormatPattern = DateUtilities.ISO_8601_DATETIME_FORMAT_NO_TIMEZONE;
+	}
+
+	/**
+	 * Sets the character encoding of the output. Default is UTF-8.
+	 *
+	 * @param encoding the character encoding (null is ignored)
+	 */
+	public void setEncoding(final Charset encoding) {
+		if (encoding != null) {
+			this.encoding = encoding;
+		}
 	}
 
 	@Override
@@ -35,6 +51,15 @@ public class YamlDataWriter extends AbstractTextDataWriter {
 	@Override
 	public String getConfigurationLogString() {
 		return getTextConfigurationLogString();
+	}
+
+	/**
+	 * Returns the configuration of the encoding and the locale for the export log.
+	 *
+	 * @return lines of "Key: value", each ending with a line break
+	 */
+	private String getTextConfigurationLogString() {
+		return "Encoding: " + encoding + "\n";
 	}
 
 	@Override
@@ -52,15 +77,15 @@ public class YamlDataWriter extends AbstractTextDataWriter {
 			if (value == null) {
 				yamlMapping.add(columnName, null);
 			} else if (value instanceof LocalDate) {
-				yamlMapping.add(columnName, getDateFormatter().format((LocalDate) value));
+				yamlMapping.add(columnName, value);
 			} else if (value instanceof LocalDateTime) {
-				yamlMapping.add(columnName, getDateTimeFormatter().format((LocalDateTime) value));
+				yamlMapping.add(columnName, value);
 			} else if (value instanceof ZonedDateTime) {
-				yamlMapping.add(columnName, getDateTimeFormatter().format((ZonedDateTime) value));
+				yamlMapping.add(columnName, value);
 			} else if (value instanceof Boolean || value instanceof Date || value instanceof Number || value instanceof String) {
 				yamlMapping.add(columnName, value);
 			} else if (value instanceof byte[]) {
-				yamlMapping.add(columnName, encodeBinary((byte[]) value));
+				yamlMapping.add(columnName, Base64.getEncoder().encodeToString((byte[]) value));
 			} else {
 				throw new Exception("Unexpected data type: " + value.getClass().getSimpleName());
 			}

@@ -5,6 +5,8 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
@@ -12,6 +14,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 import java.util.regex.Matcher;
@@ -30,7 +33,12 @@ import de.soderer.utilities.db.data.DbVendor;
  * PostgreSQL in the format of pg_dump (see {@link PostgreSqlStructureWriter}).
  * </p>
  */
-public class SqlDataWriter extends AbstractTextDataWriter {
+public class SqlDataWriter implements DataWriter {
+	/**
+	 * Character encoding of the output.
+	 */
+	protected Charset encoding = StandardCharsets.UTF_8;
+
 	private final DbVendor dbVendor;
 
 	private Writer fileWriter = null;
@@ -46,6 +54,17 @@ public class SqlDataWriter extends AbstractTextDataWriter {
 		this.dbVendor = dbVendor;
 	}
 
+	/**
+	 * Sets the character encoding of the output. Default is UTF-8.
+	 *
+	 * @param encoding the character encoding (null is ignored)
+	 */
+	public void setEncoding(final Charset encoding) {
+		if (encoding != null) {
+			this.encoding = encoding;
+		}
+	}
+
 	@Override
 	public String getFileExtension() {
 		return "sql";
@@ -54,6 +73,15 @@ public class SqlDataWriter extends AbstractTextDataWriter {
 	@Override
 	public String getConfigurationLogString() {
 		return getTextConfigurationLogString();
+	}
+
+	/**
+	 * Returns the configuration of the encoding and the locale for the export log.
+	 *
+	 * @return lines of "Key: value", each ending with a line break
+	 */
+	private String getTextConfigurationLogString() {
+		return "Encoding: " + encoding + "\n";
 	}
 
 	@Override
@@ -104,7 +132,7 @@ public class SqlDataWriter extends AbstractTextDataWriter {
 			} else if (value instanceof Number) {
 				sqlValues.add(value.toString());
 			} else if (value instanceof byte[]) {
-				sqlValues.add("'" + encodeBinary((byte[]) value) + "'");
+				sqlValues.add("'" + Base64.getEncoder().encodeToString((byte[]) value) + "'");
 			} else {
 				sqlValues.add("'" + value.toString().replace("'", "''") + "'");
 			}

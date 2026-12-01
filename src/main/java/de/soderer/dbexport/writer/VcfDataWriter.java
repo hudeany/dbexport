@@ -2,6 +2,8 @@ package de.soderer.dbexport.writer;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -12,7 +14,12 @@ import de.soderer.utilities.vcf.VcfWriter;
 /**
  * Writer for vCard data (VCF). The column names select the vCard properties.
  */
-public class VcfDataWriter extends AbstractTextDataWriter {
+public class VcfDataWriter implements DataWriter {
+	/**
+	 * Character encoding of the output.
+	 */
+	protected Charset encoding = StandardCharsets.UTF_8;
+
 	private VcfWriter vcfWriter = null;
 	private List<String> columnNames = null;
 
@@ -23,6 +30,17 @@ public class VcfDataWriter extends AbstractTextDataWriter {
 		// Nothing to initialize
 	}
 
+	/**
+	 * Sets the character encoding of the output. Default is UTF-8.
+	 *
+	 * @param encoding the character encoding (null is ignored)
+	 */
+	public void setEncoding(final Charset encoding) {
+		if (encoding != null) {
+			this.encoding = encoding;
+		}
+	}
+
 	@Override
 	public String getFileExtension() {
 		return "vcf";
@@ -31,6 +49,15 @@ public class VcfDataWriter extends AbstractTextDataWriter {
 	@Override
 	public String getConfigurationLogString() {
 		return getTextConfigurationLogString();
+	}
+
+	/**
+	 * Returns the configuration of the encoding and the locale for the export log.
+	 *
+	 * @return lines of "Key: value", each ending with a line break
+	 */
+	private String getTextConfigurationLogString() {
+		return "Encoding: " + encoding + "\n";
 	}
 
 	@Override

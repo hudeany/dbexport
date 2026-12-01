@@ -1135,10 +1135,6 @@ public class DbExportDefinition extends DbConnectionDefinition {
 			case SQL:
 				final SqlDataWriter sqlDataWriter = new SqlDataWriter(getDbVendor());
 				sqlDataWriter.setEncoding(getEncoding());
-				sqlDataWriter.setDateFormatLocale(getDateFormatLocale());
-				sqlDataWriter.setDateFormat(getDateFormat());
-				sqlDataWriter.setDateTimeFormat(getDateTimeFormat());
-				sqlDataWriter.setDecimalSeparator(getDecimalSeparator());
 				return sqlDataWriter;
 			case VCF:
 				final VcfDataWriter vcfDataWriter = new VcfDataWriter();
