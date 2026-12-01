@@ -1,6 +1,9 @@
 package de.soderer.dbexport;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
@@ -10,6 +13,9 @@ import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -17,6 +23,10 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import de.soderer.parquet.ParquetCompression;
+import de.soderer.parquet.ParquetReader;
+import de.soderer.parquet.ParquetSchema;
+import de.soderer.parquet.ParquetType;
 import de.soderer.utilities.DateUtilities;
 import de.soderer.utilities.FileUtilities;
 import de.soderer.utilities.StringUtilities;
@@ -39,6 +49,7 @@ public class DbExportTest_Derby {
 	public static File OUTPUTFILE_XML = new File(Utilities.replaceUsersHome("~" + File.separator + "temp" + File.separator + "test_tbl.xml"));
 	public static File OUTPUTFILE_JSON = new File(Utilities.replaceUsersHome("~" + File.separator + "temp" + File.separator + "test_tbl.json"));
 	public static File OUTPUTFILE_SQL = new File(Utilities.replaceUsersHome("~" + File.separator + "temp" + File.separator + "test_tbl.sql"));
+	public static File OUTPUTFILE_PARQUET = new File(Utilities.replaceUsersHome("~" + File.separator + "temp" + File.separator + "test_tbl.parquet"));
 
 	@BeforeAll
 	public static void setupTestClass() throws Exception {
@@ -107,6 +118,7 @@ public class DbExportTest_Derby {
 		OUTPUTFILE_XML.delete();
 		OUTPUTFILE_JSON.delete();
 		OUTPUTFILE_SQL.delete();
+		OUTPUTFILE_PARQUET.delete();
 	}
 
 	@AfterEach
@@ -116,6 +128,7 @@ public class DbExportTest_Derby {
 		OUTPUTFILE_XML.delete();
 		OUTPUTFILE_JSON.delete();
 		OUTPUTFILE_SQL.delete();
+		OUTPUTFILE_PARQUET.delete();
 	}
 
 	@AfterAll
@@ -355,5 +368,71 @@ public class DbExportTest_Derby {
 						+ "INSERT INTO test_tbl (COLUMN_VARCHAR) VALUES ('<test_text>');\n"
 						+ "INSERT INTO test_tbl (COLUMN_VARCHAR) VALUES (NULL);\n",
 						FileUtilities.readFileToString(OUTPUTFILE_SQL, StandardCharsets.UTF_8).replace(TextUtilities.GERMAN_TEST_STRING.replace("'", "''"), "<test_text>").replace(Utilities.encodeBase64(TextUtilities.GERMAN_TEST_STRING.getBytes(StandardCharsets.UTF_8)), "<test_text_base64>"));
+	}
+
+	@Test
+	public void testParquet() throws Exception {
+		assertEquals(0, DbExport._main(new String[] { "derby", DERBY_DB_PATH, "-export", "*", "-output", "~" + File.separator + "temp" + File.separator + "", "-x", "parquet" }));
+
+		assertTrue(OUTPUTFILE_PARQUET.exists());
+		try (ParquetReader parquetReader = new ParquetReader(OUTPUTFILE_PARQUET)) {
+			// The column types are derived from the database types
+			final ParquetSchema schema = parquetReader.getSchema();
+			assertEquals(ParquetType.INT32, schema.getColumn("ID").getType());
+			assertEquals(ParquetType.INT32, schema.getColumn("COLUMN_INTEGER").getType());
+			assertEquals(ParquetType.DOUBLE, schema.getColumn("COLUMN_DOUBLE").getType());
+			assertEquals(ParquetType.STRING, schema.getColumn("COLUMN_VARCHAR").getType());
+			assertEquals(ParquetType.STRING, schema.getColumn("COLUMN_CLOB").getType());
+			assertEquals(ParquetType.BINARY, schema.getColumn("COLUMN_BLOB").getType());
+			assertEquals(ParquetType.TIMESTAMP_MICROS, schema.getColumn("COLUMN_TIMESTAMP").getType());
+			assertEquals(ParquetType.DATE, schema.getColumn("COLUMN_DATE").getType());
+
+			assertEquals(3, parquetReader.getRowCount());
+			for (int i = 0; i < 2; i++) {
+				final Map<String, Object> row = parquetReader.readNextRowAsMap();
+				assertEquals(i + 1, row.get("ID"));
+				assertEquals(DATA_VALUES[i][0], row.get("COLUMN_INTEGER"));
+				assertEquals(DATA_VALUES[i][1], row.get("COLUMN_DOUBLE"));
+				assertEquals(TextUtilities.GERMAN_TEST_STRING, row.get("COLUMN_VARCHAR"));
+				assertArrayEquals(TextUtilities.GERMAN_TEST_STRING.getBytes(StandardCharsets.UTF_8), (byte[]) row.get("COLUMN_BLOB"));
+				assertEquals(TextUtilities.GERMAN_TEST_STRING, row.get("COLUMN_CLOB"));
+				assertEquals(TEST_DATETIME, row.get("COLUMN_TIMESTAMP"));
+				assertEquals(TEST_DATE, row.get("COLUMN_DATE"));
+			}
+
+			final Map<String, Object> nullRow = parquetReader.readNextRowAsMap();
+			assertEquals(3, nullRow.get("ID"));
+			for (final String columnName : new String[] { "COLUMN_INTEGER", "COLUMN_DOUBLE", "COLUMN_VARCHAR", "COLUMN_BLOB", "COLUMN_CLOB", "COLUMN_TIMESTAMP", "COLUMN_DATE" }) {
+				assertNull(nullRow.get(columnName), columnName);
+			}
+
+			assertNull(parquetReader.readNextRowAsMap());
+		}
+	}
+
+	@Test
+	public void testParquetSelectCompressed() throws Exception {
+		for (final ParquetCompression parquetCompression : ParquetCompression.values()) {
+			OUTPUTFILE_PARQUET.delete();
+			assertEquals(0, DbExport._main(new String[] { "derby", DERBY_DB_PATH, "-export", "SELECT id, column_varchar FROM test_tbl WHERE id < 3 ORDER BY id", "-output", "~" + File.separator + "temp" + File.separator + "test_tbl.parquet", "-x", "parquet", "-compress", parquetCompression.name() }));
+
+			assertTrue(OUTPUTFILE_PARQUET.exists());
+			try (ParquetReader parquetReader = new ParquetReader(OUTPUTFILE_PARQUET)) {
+				final List<List<Object>> rows = parquetReader.readAll();
+				assertEquals(2, rows.size(), parquetCompression.name());
+				assertEquals(Arrays.asList(1, TextUtilities.GERMAN_TEST_STRING), rows.get(0), parquetCompression.name());
+				assertEquals(Arrays.asList(2, TextUtilities.GERMAN_TEST_STRING), rows.get(1), parquetCompression.name());
+			}
+		}
+	}
+
+	@Test
+	public void testParquetInvalidParameters() throws Exception {
+		// Parquet is a binary format
+		assertEquals(1, DbExport._main(new String[] { "derby", DERBY_DB_PATH, "-export", "SELECT id FROM test_tbl", "-output", "console", "-x", "parquet" }));
+		// Parquet is compressed internally, so there is no file compression
+		assertEquals(1, DbExport._main(new String[] { "derby", DERBY_DB_PATH, "-export", "SELECT id FROM test_tbl", "-output", "~" + File.separator + "temp" + File.separator + "test_tbl.parquet", "-x", "parquet", "-z" }));
+		assertEquals(1, DbExport._main(new String[] { "derby", DERBY_DB_PATH, "-export", "SELECT id FROM test_tbl", "-output", "~" + File.separator + "temp" + File.separator + "test_tbl.parquet", "-x", "parquet", "-compress", "zip" }));
+		assertFalse(OUTPUTFILE_PARQUET.exists());
 	}
 }

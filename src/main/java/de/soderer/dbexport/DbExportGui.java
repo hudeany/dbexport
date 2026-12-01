@@ -51,11 +51,13 @@ import de.soderer.applicationbase.modern.ApplicationConfigurationDialog;
 import de.soderer.applicationbase.modern.SecurePreferencesDialog;
 import de.soderer.applicationbase.modern.UpdateableGuiApplication;
 import de.soderer.dbexport.DbExportDefinition.DataType;
-import de.soderer.dbexport.worker.AbstractDbExportWorker;
+import de.soderer.dbexport.writer.KdbxDataWriter;
+import de.soderer.dbexport.writer.ParquetDataWriter;
 import de.soderer.network.NetworkUtilities;
 import de.soderer.network.trustmanager.TrustManagerUtilities;
 import de.soderer.pac.PacScriptParser;
 import de.soderer.pac.utilities.ProxyConfiguration.ProxyConfigurationType;
+import de.soderer.parquet.ParquetCompression;
 import de.soderer.swing.modern.Button;
 import de.soderer.swing.modern.ButtonStyle;
 import de.soderer.swing.modern.Card;
@@ -150,6 +152,15 @@ public class DbExportGui extends UpdateableGuiApplication {
 	/** The kdbxPassword field. */
 	private final JPasswordField kdbxPasswordField;
 
+	/** The KDBX group path column field. */
+	private final JTextField kdbxGroupPathColumnField;
+
+	/** The KDBX group path separator field. */
+	private final JTextField kdbxGroupPathSeparatorField;
+
+	/** The KDBX root group name field. */
+	private final JTextField kdbxRootGroupField;
+
 	/** The separator combo. */
 	private final DropDown separatorCombo;
 
@@ -174,8 +185,14 @@ public class DbExportGui extends UpdateableGuiApplication {
 	/** The statement field. */
 	private final JTextArea statementField;
 
-	/** The compressionType combo. */
+	/** The compressionType combo. For PARQUET it lists the Parquet page compressions instead of the file compressions. */
 	private final DropDown compressionTypeCombo;
+
+	/** Kind of the items currently listed in the compression combo: true for the Parquet compressions */
+	private Boolean compressionComboListsParquetCompressions = null;
+
+	/** Set while the items of the compression combo are exchanged, to suppress the resulting action events */
+	private boolean updatingCompressionItems = false;
 
 	/** The useZipCrypto box. */
 	private final JCheckBox useZipCryptoBox;
@@ -529,13 +546,12 @@ public class DbExportGui extends UpdateableGuiApplication {
 		compressionTypeCombo.setCaseSensitive(false);
 		compressionTypeCombo.setMatchMode(DropDown.MatchMode.STARTS_WITH);
 		compressionTypeCombo.setAllowCustomValues(false);
-		compressionTypeCombo.addItem(LangResources.get("None"));
-		compressionTypeCombo.addItem("Zip");
-		compressionTypeCombo.addItem("TarGz");
-		compressionTypeCombo.addItem("Tgz");
-		compressionTypeCombo.addItem("Gz");
-		compressionTypeCombo.setText(compressionTypeCombo.getItems()[0]);
-		compressionTypeCombo.addActionListener(event -> checkButtonStatus());
+		updateCompressionItems(DataType.CSV);
+		compressionTypeCombo.addActionListener(event -> {
+			if (!updatingCompressionItems) {
+				checkButtonStatus();
+			}
+		});
 		compressionTypePanel.add(compressionTypeCombo);
 		mandatoryParameterPanel.add(compressionTypePanel);
 
@@ -572,6 +588,36 @@ public class DbExportGui extends UpdateableGuiApplication {
 		});
 		kdbxPasswordPanel.add(kdbxPasswordField);
 		mandatoryParameterPanel.add(kdbxPasswordPanel);
+
+		// KDBX group path column panel
+		final JPanel kdbxGroupPathColumnPanel = new JPanel();
+		kdbxGroupPathColumnPanel.setLayout(new FlowLayout(FlowLayout.RIGHT));
+		kdbxGroupPathColumnPanel.add(new JLabel(LangResources.get("kdbxGroupPathColumn")));
+		kdbxGroupPathColumnField = new JTextField();
+		kdbxGroupPathColumnField.setToolTipText(LangResources.get("kdbxGroupPathColumn_help"));
+		kdbxGroupPathColumnField.setPreferredSize(new Dimension(200, kdbxGroupPathColumnField.getPreferredSize().height));
+		kdbxGroupPathColumnPanel.add(kdbxGroupPathColumnField);
+		mandatoryParameterPanel.add(kdbxGroupPathColumnPanel);
+
+		// KDBX group path separator panel
+		final JPanel kdbxGroupPathSeparatorPanel = new JPanel();
+		kdbxGroupPathSeparatorPanel.setLayout(new FlowLayout(FlowLayout.RIGHT));
+		kdbxGroupPathSeparatorPanel.add(new JLabel(LangResources.get("kdbxGroupPathSeparator")));
+		kdbxGroupPathSeparatorField = new JTextField(KdbxDataWriter.DEFAULT_GROUP_PATH_SEPARATOR);
+		kdbxGroupPathSeparatorField.setToolTipText(LangResources.get("kdbxGroupPathSeparator_help"));
+		kdbxGroupPathSeparatorField.setPreferredSize(new Dimension(200, kdbxGroupPathSeparatorField.getPreferredSize().height));
+		kdbxGroupPathSeparatorPanel.add(kdbxGroupPathSeparatorField);
+		mandatoryParameterPanel.add(kdbxGroupPathSeparatorPanel);
+
+		// KDBX root group panel
+		final JPanel kdbxRootGroupPanel = new JPanel();
+		kdbxRootGroupPanel.setLayout(new FlowLayout(FlowLayout.RIGHT));
+		kdbxRootGroupPanel.add(new JLabel(LangResources.get("kdbxRootGroup")));
+		kdbxRootGroupField = new JTextField(KdbxDataWriter.DEFAULT_ROOT_GROUP_NAME);
+		kdbxRootGroupField.setToolTipText(LangResources.get("kdbxRootGroup_help"));
+		kdbxRootGroupField.setPreferredSize(new Dimension(200, kdbxRootGroupField.getPreferredSize().height));
+		kdbxRootGroupPanel.add(kdbxRootGroupField);
+		mandatoryParameterPanel.add(kdbxRootGroupPanel);
 
 		// Encoding Pane
 		final JPanel encodingPanel = new JPanel();
@@ -1198,16 +1244,30 @@ public class DbExportGui extends UpdateableGuiApplication {
 		dbExportDefinition.setDataType(getRequiredSelectedItem(dataTypeCombo, "datatype"));
 
 		dbExportDefinition.setLog(fileLogBox.isSelected());
-		FileCompressionType fileCompressionType;
-		try {
-			fileCompressionType = FileCompressionType.getFromString(getSelectedItem(compressionTypeCombo));
-		} catch (@SuppressWarnings("unused") final Exception e) {
-			fileCompressionType = null;
+		// The compression combo lists the Parquet compressions for PARQUET, the file compressions for the other formats and is disabled for KDBX
+		FileCompressionType fileCompressionType = null;
+		ParquetCompression parquetCompression = null;
+		if (dbExportDefinition.getDataType() == DataType.PARQUET) {
+			final String selectedParquetCompression = getSelectedItem(compressionTypeCombo);
+			parquetCompression = selectedParquetCompression == null ? null : DbExportDefinition.parseParquetCompression(selectedParquetCompression);
+		} else if (compressionTypeCombo.isEnabled()) {
+			try {
+				fileCompressionType = FileCompressionType.getFromString(getSelectedItem(compressionTypeCombo));
+			} catch (@SuppressWarnings("unused") final Exception e) {
+				fileCompressionType = null;
+			}
 		}
 		dbExportDefinition.setCompression(fileCompressionType);
+		dbExportDefinition.setParquetCompression(parquetCompression);
 		// null stands for no usage of zip password, but GUI field text is always not null, so use empty field as deactivation of zip password
-		dbExportDefinition.setZipPassword(StringUtilities.isEmpty(zipPasswordField.getPassword()) ? null : zipPasswordField.getPassword());
+		dbExportDefinition.setZipPassword(zipPasswordField.isEnabled() && StringUtilities.isNotEmpty(zipPasswordField.getPassword()) ? zipPasswordField.getPassword() : null);
+		// The checkbox was never transferred, so ZipCrypto could not be used in the GUI
+		dbExportDefinition.setUseZipCrypto(useZipCryptoBox.isEnabled() && useZipCryptoBox.isSelected());
 		dbExportDefinition.setKdbxPassword(StringUtilities.isEmpty(kdbxPasswordField.getPassword()) ? null : kdbxPasswordField.getPassword());
+		// Only used for KDBX, otherwise the defaults, because DbExportDefinition.checkParameters() rejects them for other formats
+		dbExportDefinition.setKdbxGroupPathColumnName(kdbxGroupPathColumnField.isEnabled() ? kdbxGroupPathColumnField.getText() : null);
+		dbExportDefinition.setKdbxGroupPathSeparator(kdbxGroupPathSeparatorField.isEnabled() ? kdbxGroupPathSeparatorField.getText() : null);
+		dbExportDefinition.setKdbxRootGroupName(kdbxRootGroupField.isEnabled() ? kdbxRootGroupField.getText() : null);
 		dbExportDefinition.setAlwaysQuote(alwaysQuoteBox.isEnabled() ? alwaysQuoteBox.isSelected() : false);
 		dbExportDefinition.setInterpretEscapeSequences(interpretEscapeSequencesBox.isEnabled() ? interpretEscapeSequencesBox.isSelected() : true);
 		dbExportDefinition.setCreateBlobFiles(blobfilesBox.isSelected());
@@ -1286,12 +1346,21 @@ public class DbExportGui extends UpdateableGuiApplication {
 
 		fileLogBox.setSelected(dbExportDefinition.isLog());
 
-		if (dbExportDefinition.getCompression() == null || !selectItem(compressionTypeCombo, dbExportDefinition.getCompression().name())) {
+		updateCompressionItems(dbExportDefinition.getDataType());
+		if (dbExportDefinition.getDataType() == DataType.PARQUET) {
+			if (!selectItem(compressionTypeCombo, dbExportDefinition.getParquetCompression().name())) {
+				compressionTypeCombo.setText(ParquetDataWriter.DEFAULT_COMPRESSION.name());
+			}
+		} else if (dbExportDefinition.getCompression() == null || !selectItem(compressionTypeCombo, dbExportDefinition.getCompression().name())) {
 			compressionTypeCombo.setText(compressionTypeCombo.getItems()[0]);
 		}
+		useZipCryptoBox.setSelected(dbExportDefinition.isUseZipCrypto());
 
 		zipPasswordField.setText(dbExportDefinition.getZipPassword() == null ? "" : new String(dbExportDefinition.getZipPassword()));
 		kdbxPasswordField.setText(dbExportDefinition.getKdbxPassword() == null ? "" : new String(dbExportDefinition.getKdbxPassword()));
+		kdbxGroupPathColumnField.setText(dbExportDefinition.getKdbxGroupPathColumnName() == null ? "" : dbExportDefinition.getKdbxGroupPathColumnName());
+		kdbxGroupPathSeparatorField.setText(dbExportDefinition.getKdbxGroupPathSeparator());
+		kdbxRootGroupField.setText(dbExportDefinition.getKdbxRootGroupName());
 		alwaysQuoteBox.setSelected(dbExportDefinition.isAlwaysQuote());
 		interpretEscapeSequencesBox.setSelected(dbExportDefinition.isInterpretEscapeSequences());
 		blobfilesBox.setSelected(dbExportDefinition.isCreateBlobFiles());
@@ -1319,6 +1388,7 @@ public class DbExportGui extends UpdateableGuiApplication {
 		} else {
 			selectItem(indentationCombo, dbExportDefinition.getIndentation());
 		}
+
 
 		selectItem(localeCombo, dbExportDefinition.getDateFormatLocale().getLanguage());
 
@@ -1397,6 +1467,52 @@ public class DbExportGui extends UpdateableGuiApplication {
 	}
 
 	/**
+	 * Fills the compression combo for the data type: the Parquet page compressions for PARQUET, otherwise the file
+	 * compressions. The items are only exchanged if the kind of list changes, so the selection is kept otherwise.
+	 * For KDBX the combo is disabled.
+	 *
+	 * @param dataType the selected data type
+	 */
+	private void updateCompressionItems(final DataType dataType) {
+		final boolean listParquetCompressions = dataType == DataType.PARQUET;
+		if (compressionComboListsParquetCompressions == null || compressionComboListsParquetCompressions != listParquetCompressions) {
+			updatingCompressionItems = true;
+			try {
+				compressionTypeCombo.removeAllItems();
+				if (listParquetCompressions) {
+					// A Parquet file is compressed internally, an additional file compression would only make it unreadable for other tools
+					for (final ParquetCompression parquetCompression : ParquetCompression.values()) {
+						compressionTypeCombo.addItem(parquetCompression.name());
+					}
+					compressionTypeCombo.setText(ParquetDataWriter.DEFAULT_COMPRESSION.name());
+				} else {
+					compressionTypeCombo.addItem(LangResources.get("None"));
+					compressionTypeCombo.addItem("Zip");
+					compressionTypeCombo.addItem("TarGz");
+					compressionTypeCombo.addItem("Tgz");
+					compressionTypeCombo.addItem("Gz");
+					compressionTypeCombo.setText(compressionTypeCombo.getItems()[0]);
+				}
+				compressionTypeCombo.setToolTipText(LangResources.get(listParquetCompressions ? "parquetCompression_help" : "compression_help"));
+				compressionComboListsParquetCompressions = listParquetCompressions;
+			} finally {
+				updatingCompressionItems = false;
+			}
+		}
+
+		// A KDBX file is compressed and encrypted already, so the disabled combo shows "None"
+		if (dataType == DataType.KDBX && compressionTypeCombo.isEnabled()) {
+			updatingCompressionItems = true;
+			try {
+				compressionTypeCombo.setText(compressionTypeCombo.getItems()[0]);
+			} finally {
+				updatingCompressionItems = false;
+			}
+		}
+		compressionTypeCombo.setEnabled(dataType != DataType.KDBX);
+	}
+
+	/**
 	 * Check button status.
 	 */
 	private void checkButtonStatus() {
@@ -1444,6 +1560,11 @@ public class DbExportGui extends UpdateableGuiApplication {
 		}
 
 		// Incomplete data type input falls back to the CSV (default) field states
+		updateCompressionItems(selectedDataType == null ? DataType.CSV : DataType.getFromString(selectedDataType));
+		final boolean isZipCompression = compressionTypeCombo.isEnabled() && FileCompressionType.ZIP.name().equalsIgnoreCase(getSelectedItem(compressionTypeCombo));
+		zipPasswordField.setEnabled(isZipCompression);
+		useZipCryptoBox.setEnabled(isZipCompression);
+
 		switch (selectedDataType == null ? DataType.CSV : DataType.getFromString(selectedDataType)) {
 			case JSON:
 				separatorCombo.setEnabled(false);
@@ -1455,6 +1576,9 @@ public class DbExportGui extends UpdateableGuiApplication {
 				indentationCombo.setEnabled(true);
 				nullValueStringCombo.setEnabled(false);
 				kdbxPasswordField.setEnabled(false);
+				kdbxGroupPathColumnField.setEnabled(false);
+				kdbxGroupPathSeparatorField.setEnabled(false);
+				kdbxRootGroupField.setEnabled(false);
 				localeCombo.setEnabled(false);
 				break;
 			case YAML:
@@ -1467,6 +1591,9 @@ public class DbExportGui extends UpdateableGuiApplication {
 				indentationCombo.setEnabled(false);
 				nullValueStringCombo.setEnabled(false);
 				kdbxPasswordField.setEnabled(false);
+				kdbxGroupPathColumnField.setEnabled(false);
+				kdbxGroupPathSeparatorField.setEnabled(false);
+				kdbxRootGroupField.setEnabled(false);
 				localeCombo.setEnabled(false);
 				break;
 			case XML:
@@ -1479,6 +1606,9 @@ public class DbExportGui extends UpdateableGuiApplication {
 				indentationCombo.setEnabled(true);
 				nullValueStringCombo.setEnabled(true);
 				kdbxPasswordField.setEnabled(false);
+				kdbxGroupPathColumnField.setEnabled(false);
+				kdbxGroupPathSeparatorField.setEnabled(false);
+				kdbxRootGroupField.setEnabled(false);
 				localeCombo.setEnabled(true);
 				break;
 			case KDBX:
@@ -1492,6 +1622,25 @@ public class DbExportGui extends UpdateableGuiApplication {
 				indentationCombo.setEnabled(false);
 				nullValueStringCombo.setEnabled(false);
 				kdbxPasswordField.setEnabled(true);
+				kdbxGroupPathColumnField.setEnabled(true);
+				kdbxGroupPathSeparatorField.setEnabled(true);
+				kdbxRootGroupField.setEnabled(true);
+				localeCombo.setEnabled(false);
+				break;
+			case PARQUET:
+				// Parquet is a typed binary format, so none of the text formatting settings apply
+				separatorCombo.setEnabled(false);
+				stringQuoteCombo.setEnabled(false);
+				alwaysQuoteBox.setEnabled(false);
+				interpretEscapeSequencesBox.setEnabled(false);
+				noHeadersBox.setEnabled(false);
+				beautifyBox.setEnabled(false);
+				indentationCombo.setEnabled(false);
+				nullValueStringCombo.setEnabled(false);
+				kdbxPasswordField.setEnabled(false);
+				kdbxGroupPathColumnField.setEnabled(false);
+				kdbxGroupPathSeparatorField.setEnabled(false);
+				kdbxRootGroupField.setEnabled(false);
 				localeCombo.setEnabled(false);
 				break;
 			case SQL:
@@ -1504,6 +1653,9 @@ public class DbExportGui extends UpdateableGuiApplication {
 				indentationCombo.setEnabled(false);
 				nullValueStringCombo.setEnabled(false);
 				kdbxPasswordField.setEnabled(false);
+				kdbxGroupPathColumnField.setEnabled(false);
+				kdbxGroupPathSeparatorField.setEnabled(false);
+				kdbxRootGroupField.setEnabled(false);
 				localeCombo.setEnabled(true);
 				break;
 			case VCF:
@@ -1516,6 +1668,9 @@ public class DbExportGui extends UpdateableGuiApplication {
 				indentationCombo.setEnabled(false);
 				nullValueStringCombo.setEnabled(false);
 				kdbxPasswordField.setEnabled(false);
+				kdbxGroupPathColumnField.setEnabled(false);
+				kdbxGroupPathSeparatorField.setEnabled(false);
+				kdbxRootGroupField.setEnabled(false);
 				localeCombo.setEnabled(true);
 				break;
 			case CSV:
@@ -1529,6 +1684,9 @@ public class DbExportGui extends UpdateableGuiApplication {
 				indentationCombo.setEnabled(false);
 				nullValueStringCombo.setEnabled(true);
 				kdbxPasswordField.setEnabled(false);
+				kdbxGroupPathColumnField.setEnabled(false);
+				kdbxGroupPathSeparatorField.setEnabled(false);
+				kdbxRootGroupField.setEnabled(false);
 				localeCombo.setEnabled(true);
 				break;
 		}
@@ -1554,14 +1712,14 @@ public class DbExportGui extends UpdateableGuiApplication {
 			}
 
 			// The worker parent is set later by the opened DualProgressDialog
-			final AbstractDbExportWorker worker = dbExportDefinition.getConfiguredWorker(null);
+			final DbExportWorker worker = dbExportDefinition.getConfiguredWorker(null);
 
 			final Result result;
 			if (worker.isSingleExport()) {
-				final ProgressDialog<AbstractDbExportWorker> progressDialog = new ProgressDialog<>(dbExportGui, DbExport.APPLICATION_NAME, null, worker);
+				final ProgressDialog<DbExportWorker> progressDialog = new ProgressDialog<>(dbExportGui, DbExport.APPLICATION_NAME, null, worker);
 				result = progressDialog.open();
 			} else {
-				final DualProgressDialog<AbstractDbExportWorker> progressDialog = new DualProgressDialog<>(dbExportGui, DbExport.APPLICATION_NAME, null, worker);
+				final DualProgressDialog<DbExportWorker> progressDialog = new DualProgressDialog<>(dbExportGui, DbExport.APPLICATION_NAME, null, worker);
 				result = progressDialog.open();
 			}
 

@@ -1,4 +1,4 @@
-package de.soderer.dbexport.worker;
+package de.soderer.dbexport;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -7,21 +7,18 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
-import java.text.NumberFormat;
 import java.time.Duration;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
@@ -33,9 +30,6 @@ import java.util.zip.GZIPOutputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
-import de.soderer.dbexport.DbDriverSupplier;
-import de.soderer.dbexport.DbExport;
-import de.soderer.dbexport.DbExportException;
 import de.soderer.dbexport.converter.CassandraDBValueConverter;
 import de.soderer.dbexport.converter.DefaultDBValueConverter;
 import de.soderer.dbexport.converter.FirebirdDBValueConverter;
@@ -44,6 +38,9 @@ import de.soderer.dbexport.converter.MySQLDBValueConverter;
 import de.soderer.dbexport.converter.OracleDBValueConverter;
 import de.soderer.dbexport.converter.PostgreSQLDBValueConverter;
 import de.soderer.dbexport.converter.SQLiteDBValueConverter;
+import de.soderer.dbexport.writer.DataColumn;
+import de.soderer.dbexport.writer.DataWriter;
+import de.soderer.dbexport.writer.SqlDataWriter;
 import de.soderer.json.JsonArray;
 import de.soderer.json.JsonObject;
 import de.soderer.json.JsonWriter;
@@ -71,21 +68,23 @@ import de.soderer.zip.Zip4jUtilities;
 import de.soderer.zip.ZipUtilities;
 
 /**
- * Base class of the export workers for the supported export formats.
+ * Worker for the export of database data in any supported export format.
  *
  * <p>
  * Exports the result of a single SQL select statement into one output file, or each table of a table list
  * (table name patterns with the wildcards "*" and "?", "!" excludes tables) into a separate file in the output
  * directory. The output may be compressed, written to the console ("console") or kept in memory ("gui").
- * Alternatively only the structure of the tables is exported, as JSON file or in the format of the worker
- * (SQL: CREATE TABLE statements, see {@link DbSqlExportWorker}).
+ * Alternatively only the structure of the tables is exported, as JSON file or in the format of the data writer
+ * (SQL: CREATE TABLE statements, see {@link SqlDataWriter}).
  * </p>
  *
  * <p>
- * Subclasses write the data in their format via the methods called for the output, each table line and each column.
+ * The worker handles the database access, the output files, compression, logging, progress and the conversion of the
+ * database values (time zones, lob files). The format itself is written by a {@link DataWriter}, which gets the typed
+ * values of each data item.
  * </p>
  */
-public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
+public class DbExportWorker extends WorkerDual<Boolean> {
 	// Mandatory parameters
 	/**
 	 * The connection parameters of the database.
@@ -95,6 +94,7 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 	private String sqlStatementOrTablelist;
 	private String outputpath;
 	private ByteArrayOutputStream guiOutputStream = null;
+	private final DataWriter dataWriter;
 
 	// Default optional parameters
 	/**
@@ -114,10 +114,6 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 	 */
 	protected boolean useZipCrypto = false;
 	/**
-	 * Character encoding of the output.
-	 */
-	protected Charset encoding = StandardCharsets.UTF_8;
-	/**
 	 * Whether blobs are exported as separate files instead of base64 encoded values.
 	 */
 	protected boolean createBlobFiles = false;
@@ -125,30 +121,6 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 	 * Whether clobs are exported as separate files instead of text values.
 	 */
 	protected boolean createClobFiles = false;
-	/**
-	 * Locale of the date and number formats.
-	 */
-	protected Locale dateFormatLocale = Locale.getDefault();
-	/**
-	 * Date format pattern, which overrides the format of the locale, or null.
-	 */
-	protected String dateFormatPattern;
-	/**
-	 * Date time format pattern, which overrides the format of the locale, or null.
-	 */
-	protected String dateTimeFormatPattern;
-	/**
-	 * Number format of the locale (without grouping).
-	 */
-	protected NumberFormat decimalFormat ;
-	/**
-	 * Decimal separator, which overrides the one of the locale, or null.
-	 */
-	protected Character decimalSeparator;
-	/**
-	 * Whether the output is beautified (format dependent, e.g. aligned CSV columns or indented JSON).
-	 */
-	protected boolean beautify = false;
 	/**
 	 * File to export the table structure to instead of the data, or null.
 	 */
@@ -171,12 +143,6 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 
 	private DefaultDBValueConverter dbValueConverter;
 
-	{
-		// Create the default number format
-		decimalFormat = NumberFormat.getNumberInstance(dateFormatLocale);
-		decimalFormat.setGroupingUsed(false);
-	}
-
 	/**
 	 * Creates the worker.
 	 *
@@ -185,9 +151,14 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 	 * @param isStatementFile true if sqlStatementOrTablelist is the path of a file containing the statement or table list
 	 * @param sqlStatementOrTablelist SQL select statement, or comma separated table name patterns
 	 * @param outputpath output file (single statement) or directory (table list), or "console" or "gui"
+	 * @param dataWriter the writer of the export format
 	 */
-	public AbstractDbExportWorker(final WorkerParentDual parent, final DbConnectionDefinition dbDefinition, final boolean isStatementFile, final String sqlStatementOrTablelist, final String outputpath) {
+	public DbExportWorker(final WorkerParentDual parent, final DbConnectionDefinition dbDefinition, final boolean isStatementFile, final String sqlStatementOrTablelist, final String outputpath, final DataWriter dataWriter) {
 		super(parent);
+		if (dataWriter == null) {
+			throw new IllegalArgumentException("DataWriter must not be null");
+		}
+		this.dataWriter = dataWriter;
 		this.dbDefinition = dbDefinition;
 		this.isStatementFile = isStatementFile;
 		this.sqlStatementOrTablelist = sqlStatementOrTablelist;
@@ -255,15 +226,6 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 	}
 
 	/**
-	 * Sets the character encoding of the output. Default is UTF-8.
-	 *
-	 * @param encoding the character encoding
-	 */
-	public void setEncoding(final Charset encoding) {
-		this.encoding = encoding;
-	}
-
-	/**
 	 * Sets whether blobs are exported as separate files instead of base64 encoded values (default: false).
 	 *
 	 * @param createBlobFiles true if blobs are exported as separate files instead of base64 encoded values
@@ -279,28 +241,6 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 	 */
 	public void setCreateClobFiles(final boolean createClobFiles) {
 		this.createClobFiles = createClobFiles;
-	}
-
-	/**
-	 * Sets the locale of the date and number formats.
-	 *
-	 * @param dateFormatLocale the locale, or null for the system's default locale
-	 */
-	public void setDateFormatLocale(final Locale dateFormatLocale) {
-		this.dateFormatLocale = dateFormatLocale == null ? Locale.getDefault() : dateFormatLocale;
-		dateFormatterCache = null;
-		dateTimeFormatterCache = null;
-		decimalFormat = NumberFormat.getNumberInstance(this.dateFormatLocale);
-		decimalFormat.setGroupingUsed(false);
-	}
-
-	/**
-	 * Sets whether the output is beautified (format dependent) (default: false).
-	 *
-	 * @param beautify true if the output is beautified (format dependent)
-	 */
-	public void setBeautify(final boolean beautify) {
-		this.beautify = beautify;
 	}
 
 	/**
@@ -332,82 +272,12 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 	}
 
 	/**
-	 * Sets the date format pattern (Java format characters), which overrides the format of the locale.
+	 * Returns the writer of the export format.
 	 *
-	 * @param dateFormat the date format pattern (null is ignored)
+	 * @return the data writer
 	 */
-	public void setDateFormat(final String dateFormat) {
-		if (dateFormat != null) {
-			dateFormatPattern = dateFormat;
-			dateFormatterCache = null;
-		}
-	}
-
-	/**
-	 * Sets the date time format pattern (Java format characters), which overrides the format of the locale.
-	 *
-	 * @param dateTimeFormat the date time format pattern (null is ignored)
-	 */
-	public void setDateTimeFormat(final String dateTimeFormat) {
-		if (dateTimeFormat != null) {
-			dateTimeFormatPattern = dateTimeFormat;
-			dateTimeFormatterCache = null;
-		}
-	}
-
-	/**
-	 * Sets the decimal separator, which overrides the one of the locale.
-	 *
-	 * @param decimalSeparator the decimal separator (null is ignored)
-	 */
-	public void setDecimalSeparator(final Character decimalSeparator) {
-		if (decimalSeparator != null) {
-			this.decimalSeparator = decimalSeparator;
-		}
-	}
-
-	private DateTimeFormatter dateFormatterCache = null;
-	/**
-	 * Returns the formatter for date values (default pattern "yyyy-MM-dd").
-	 *
-	 * @return the date formatter
-	 */
-	protected DateTimeFormatter getDateFormatter() {
-		if (dateFormatterCache == null) {
-			DateTimeFormatter formatter;
-			if (StringUtilities.isNotBlank(dateFormatPattern)) {
-				formatter = DateTimeFormatter.ofPattern(dateFormatPattern);
-			} else {
-				formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd");
-			}
-			if (dateFormatLocale != null) {
-				formatter = formatter.localizedBy(dateFormatLocale);
-			}
-			dateFormatterCache = formatter;
-		}
-		return dateFormatterCache;
-	}
-
-	private DateTimeFormatter dateTimeFormatterCache = null;
-	/**
-	 * Returns the formatter for date time values (default pattern "yyyy-MM-dd'T'HH:mm:ss").
-	 *
-	 * @return the date time formatter
-	 */
-	protected DateTimeFormatter getDateTimeFormatter() {
-		if (dateTimeFormatterCache == null) {
-			DateTimeFormatter formatter;
-			if (StringUtilities.isNotBlank(dateTimeFormatPattern)) {
-				formatter = DateTimeFormatter.ofPattern(dateTimeFormatPattern);
-			} else {
-				formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
-			}
-			if (dateFormatLocale != null) {
-				formatter = formatter.localizedBy(dateFormatLocale);
-			}
-			dateTimeFormatterCache = formatter;
-		}
-		return dateTimeFormatterCache;
+	public DataWriter getDataWriter() {
+		return dataWriter;
 	}
 
 	/**
@@ -470,6 +340,10 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 
 		dbDefinition.checkParameters();
 
+		if (exportStructureFilePath == null && dataWriter.isBinaryFormat() && ("console".equalsIgnoreCase(outputpath) || "gui".equalsIgnoreCase(outputpath))) {
+			throw new DbExportException("Export format " + dataWriter.getFileExtension().toUpperCase() + " is a binary format and cannot be written to " + outputpath.toLowerCase());
+		}
+
 		if (dbDefinition.getDbVendor() != null) {
 			try {
 				if (!new DbDriverSupplier(null, dbDefinition.getDbVendor()).supplyDriver(DbExport.APPLICATION_NAME, DbExport.CONFIGURATION_FILE)) {
@@ -482,38 +356,39 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 
 		switch (dbDefinition.getDbVendor()) {
 			case Oracle:
-				dbValueConverter = new OracleDBValueConverter(compression, zipPassword, useZipCrypto, createBlobFiles, createClobFiles, getFileExtension());
+				dbValueConverter = new OracleDBValueConverter(compression, zipPassword, useZipCrypto, createBlobFiles, createClobFiles, dataWriter.getFileExtension());
 				break;
 			case SQLite:
-				dbValueConverter = new SQLiteDBValueConverter(compression, zipPassword, useZipCrypto, createBlobFiles, createClobFiles, getFileExtension());
+				dbValueConverter = new SQLiteDBValueConverter(compression, zipPassword, useZipCrypto, createBlobFiles, createClobFiles, dataWriter.getFileExtension());
 				break;
 			case MySQL:
-				dbValueConverter = new MySQLDBValueConverter(compression, zipPassword, useZipCrypto, createBlobFiles, createClobFiles, getFileExtension());
+				dbValueConverter = new MySQLDBValueConverter(compression, zipPassword, useZipCrypto, createBlobFiles, createClobFiles, dataWriter.getFileExtension());
 				break;
 			case MariaDB:
-				dbValueConverter = new MariaDBValueConverter(compression, zipPassword, useZipCrypto, createBlobFiles, createClobFiles, getFileExtension());
+				dbValueConverter = new MariaDBValueConverter(compression, zipPassword, useZipCrypto, createBlobFiles, createClobFiles, dataWriter.getFileExtension());
 				break;
 			case PostgreSQL:
-				dbValueConverter = new PostgreSQLDBValueConverter(compression, zipPassword, useZipCrypto, createBlobFiles, createClobFiles, getFileExtension());
+				dbValueConverter = new PostgreSQLDBValueConverter(compression, zipPassword, useZipCrypto, createBlobFiles, createClobFiles, dataWriter.getFileExtension());
 				break;
 			case Firebird:
-				dbValueConverter = new FirebirdDBValueConverter(compression, zipPassword, useZipCrypto, createBlobFiles, createClobFiles, getFileExtension());
+				dbValueConverter = new FirebirdDBValueConverter(compression, zipPassword, useZipCrypto, createBlobFiles, createClobFiles, dataWriter.getFileExtension());
 				break;
 			case Cassandra:
-				dbValueConverter = new CassandraDBValueConverter(compression, zipPassword, useZipCrypto, createBlobFiles, createClobFiles, getFileExtension());
+				dbValueConverter = new CassandraDBValueConverter(compression, zipPassword, useZipCrypto, createBlobFiles, createClobFiles, dataWriter.getFileExtension());
 				break;
 			case Derby:
-				dbValueConverter = new DefaultDBValueConverter(compression, zipPassword, useZipCrypto, createBlobFiles, createClobFiles, getFileExtension());
+				dbValueConverter = new DefaultDBValueConverter(compression, zipPassword, useZipCrypto, createBlobFiles, createClobFiles, dataWriter.getFileExtension());
 				break;
 			case HSQL:
-				dbValueConverter = new DefaultDBValueConverter(compression, zipPassword, useZipCrypto, createBlobFiles, createClobFiles, getFileExtension());
+				dbValueConverter = new DefaultDBValueConverter(compression, zipPassword, useZipCrypto, createBlobFiles, createClobFiles, dataWriter.getFileExtension());
 				break;
 			case MsSQL:
-				dbValueConverter = new DefaultDBValueConverter(compression, zipPassword, useZipCrypto, createBlobFiles, createClobFiles, getFileExtension());
+				dbValueConverter = new DefaultDBValueConverter(compression, zipPassword, useZipCrypto, createBlobFiles, createClobFiles, dataWriter.getFileExtension());
 				break;
 			default:
 				throw new Exception("Unsupported database vendor: null");
 		}
+		dbValueConverter.setBinaryAsBytes(dataWriter.isBinaryValueSupported());
 
 		try (Connection connection = createDatabaseConnection()) {
 			if (isStatementFile) {
@@ -557,7 +432,7 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 			} else {
 				signalItemStart("Scanning tables ...", null);
 				signalUnlimitedProgress();
-				final List<String> tablesToExport = DbUtilities.getAvailableTables(connection, sqlStatementOrTablelist);
+				final List<String> tablesToExport = getAvailableTables(connection, sqlStatementOrTablelist);
 				if ("*".equals(sqlStatementOrTablelist)) {
 					Collections.sort(tablesToExport);
 				}
@@ -655,7 +530,7 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 	}
 
 	/**
-	 * Exports the structure of the tables into the structure file in the format of this worker (see
+	 * Exports the structure of the tables into the structure file (see
 	 * {@link #writeDbStructure(Connection, List, OutputStream)}).
 	 */
 	private void exportDbStructure(final Connection connection, final List<String> tablesToExport, final String outputFilePath) throws Exception {
@@ -663,8 +538,8 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 	}
 
 	/**
-	 * Exports the structure of the result columns of a select statement into the structure file in the format of
-	 * this worker (see {@link #writeStatementStructure(Connection, String, OutputStream)}).
+	 * Exports the structure of the result columns of a select statement into the structure file (see
+	 * {@link #writeStatementStructure(Connection, String, OutputStream)}).
 	 */
 	private void exportDbStructure(final Connection connection, final String sqlStatement, final String outputFilePath) throws Exception {
 		writeStructureOutput(outputFilePath, outputStream -> writeStatementStructure(connection, sqlStatement, outputStream));
@@ -802,31 +677,43 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 	}
 
 	/**
-	 * Returns the file extension of a structure export. The structure is exported as JSON, unless a worker
-	 * overrides {@link #writeDbStructure(Connection, List, OutputStream)} for its own format.
+	 * Returns the file extension of a structure export. The structure is exported as JSON, unless the data writer
+	 * supports its own structure format (see {@link DataWriter#getStructureFileExtension()}).
 	 *
 	 * @return the file extension without dot, default "json"
 	 */
-	protected String getStructureFileExtension() {
-		return "json";
+	private String getStructureFileExtension() {
+		final String writerStructureFileExtension = dataWriter.getStructureFileExtension();
+		return writerStructureFileExtension != null ? writerStructureFileExtension : "json";
 	}
 
 	/**
-	 * Writes the structure of the tables (columns, keys, indices, foreign keys and constraints) as JSON. Workers of
-	 * other formats may override this to write the structure in their format, then they also override
-	 * {@link #getStructureFileExtension()} and {@link #writeStatementStructure(Connection, String, OutputStream)}.
-	 *
-	 * <p>
-	 * Must count {@code itemsDone} up for each table, signal the progress and stop on {@code cancel}.
-	 * </p>
+	 * Writes the structure of the tables (columns, keys, indices, foreign keys and constraints) in the structure format
+	 * of the data writer, or as JSON by default.
 	 *
 	 * @param connection the database connection
 	 * @param tablesToExport the names of the tables
 	 * @param outputStream the output, to be closed after writing
 	 * @throws Exception if the structure cannot be read or written
 	 */
-	protected void writeDbStructure(final Connection connection, final List<String> tablesToExport, final OutputStream outputStream) throws Exception {
+	private void writeDbStructure(final Connection connection, final List<String> tablesToExport, final OutputStream outputStream) throws Exception {
 		signalProgress();
+
+		if (dataWriter.getStructureFileExtension() != null) {
+			dataWriter.writeDbStructure(connection, tablesToExport, outputStream, new DataWriter.StructureProgressListener() {
+				@Override
+				public void tableDone() {
+					itemsDone++;
+					signalProgress();
+				}
+
+				@Override
+				public boolean isCanceled() {
+					return cancel;
+				}
+			});
+			return;
+		}
 
 		try (JsonWriter jsonWriter = new JsonWriter(outputStream)) {
 			jsonWriter.openJsonObject();
@@ -843,13 +730,108 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 		}
 	}
 
+	/**
+	 * Returns the names of the tables matching a table list (table name patterns with the wildcards "*" and "?", "!"
+	 * excludes tables).
+	 *
+	 * <p>
+	 * DbUtilities.getAvailableTables() combines several include patterns with AND for some database vendors (Oracle,
+	 * SQLite, Derby, Firebird, HSQL, MsSQL), so a list like "table_a, table_b" found no table. Therefore each include
+	 * pattern is resolved separately (together with all exclude patterns) and the results are combined.
+	 * </p>
+	 */
+	private static List<String> getAvailableTables(final Connection connection, final String tablelist) throws Exception {
+		final List<String> includePatterns = new ArrayList<>();
+		final List<String> excludePatterns = new ArrayList<>();
+		for (final String tablePattern : tablelist.split(",| |;|\\||\n")) {
+			if (StringUtilities.isNotBlank(tablePattern)) {
+				if (tablePattern.trim().startsWith("!")) {
+					excludePatterns.add(tablePattern.trim());
+				} else {
+					includePatterns.add(tablePattern.trim());
+				}
+			}
+		}
+
+		if (includePatterns.size() <= 1) {
+			return DbUtilities.getAvailableTables(connection, tablelist);
+		} else {
+			final String excludePart = excludePatterns.isEmpty() ? "" : " " + String.join(" ", excludePatterns);
+			final List<String> tableNames = new ArrayList<>();
+			final CaseInsensitiveSet foundTableNames = new CaseInsensitiveSet();
+			for (final String includePattern : includePatterns) {
+				for (final String tableName : DbUtilities.getAvailableTables(connection, includePattern + excludePart)) {
+					// A table may match several patterns, but is exported only once
+					if (foundTableNames.add(tableName)) {
+						tableNames.add(tableName);
+					}
+				}
+			}
+			return tableNames;
+		}
+	}
+
+	/**
+	 * Returns the default values of the columns of a table.
+	 *
+	 * <p>
+	 * DbUtilities.getColumnDefaultValues() only supports Oracle, HSQL, PostgreSQL, MySQL and MariaDB, for all other
+	 * vendors it uses a MySQL statement, which failed e.g. on Derby with "Syntax error: Encountered "schema"". For these
+	 * vendors the default values are read from the JDBC meta data.
+	 * </p>
+	 */
+	private static CaseInsensitiveMap<Object> getColumnDefaultValues(final Connection connection, final String tablename) throws Exception {
+		final DbVendor dbVendor = DbUtilities.getDbVendor(connection);
+		if (dbVendor == DbVendor.Oracle || dbVendor == DbVendor.HSQL || dbVendor == DbVendor.PostgreSQL || dbVendor == DbVendor.MySQL || dbVendor == DbVendor.MariaDB) {
+			return DbUtilities.getColumnDefaultValues(connection, tablename);
+		}
+
+		final DatabaseMetaData metaData = connection.getMetaData();
+		String schemaName = null;
+		String tableName = tablename;
+		if (tableName.contains(".")) {
+			schemaName = tableName.substring(0, tableName.lastIndexOf('.'));
+			tableName = tableName.substring(tableName.lastIndexOf('.') + 1);
+		} else {
+			try {
+				schemaName = connection.getSchema();
+			} catch (@SuppressWarnings("unused") final SQLException | AbstractMethodError e) {
+				// Not supported by the driver, search in all schemas
+			}
+		}
+		if (metaData.storesUpperCaseIdentifiers()) {
+			tableName = tableName.toUpperCase(Locale.ROOT);
+			schemaName = schemaName == null ? null : schemaName.toUpperCase(Locale.ROOT);
+		} else if (metaData.storesLowerCaseIdentifiers()) {
+			tableName = tableName.toLowerCase(Locale.ROOT);
+			schemaName = schemaName == null ? null : schemaName.toLowerCase(Locale.ROOT);
+		}
+
+		final CaseInsensitiveMap<Object> defaultValues = new CaseInsensitiveMap<>();
+		try (ResultSet resultSet = metaData.getColumns(connection.getCatalog(), schemaName, tableName, "%")) {
+			while (resultSet.next()) {
+				final String columnName = resultSet.getString("COLUMN_NAME");
+				String defaultValue = resultSet.getString("COLUMN_DEF");
+				if (columnName != null && defaultValue != null && !"NULL".equalsIgnoreCase(defaultValue.trim())) {
+					defaultValue = defaultValue.trim();
+					// Text values are quoted, like the values of DbUtilities.getColumnDefaultValues()
+					if (defaultValue.length() >= 2 && defaultValue.startsWith("'") && defaultValue.endsWith("'")) {
+						defaultValue = defaultValue.substring(1, defaultValue.length() - 1).replace("''", "'");
+					}
+					defaultValues.put(columnName.toLowerCase(), defaultValue);
+				}
+			}
+		}
+		return defaultValues;
+	}
+
 	private static JsonObject createTableStructureJsonObject(final Connection connection, final String tablename) throws Exception {
 		final CaseInsensitiveSet keyColumns = DbUtilities.getPrimaryKeyColumns(connection, tablename);
 		final CaseInsensitiveMap<DbColumnType> dbColumns = DbUtilities.getColumnDataTypes(connection, tablename);
 		final List<DatabaseForeignKey> foreignKeys = DbUtilities.getForeignKeys(connection, tablename);
 		final List<DatabaseIndex> indices = DbUtilities.getIndices(connection, tablename);
 		final List<DatabaseConstraint> constraints = DbUtilities.getConstraints(connection, tablename);
-		final CaseInsensitiveMap<Object> defaultValues = DbUtilities.getColumnDefaultValues(connection, tablename);
+		final CaseInsensitiveMap<Object> defaultValues = getColumnDefaultValues(connection, tablename);
 
 		final JsonObject tableJsonObject = new JsonObject();
 
@@ -955,15 +937,20 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 	}
 
 	/**
-	 * Writes the structure of the result columns of a select statement as JSON (see
-	 * {@link #writeDbStructure(Connection, List, OutputStream)}).
+	 * Writes the structure of the result columns of a select statement in the structure format of the data writer, or
+	 * as JSON by default (see {@link #writeDbStructure(Connection, List, OutputStream)}).
 	 *
 	 * @param connection the database connection
 	 * @param sqlStatement the select statement
 	 * @param outputStream the output, to be closed after writing
 	 * @throws Exception if the structure cannot be read or written
 	 */
-	protected void writeStatementStructure(final Connection connection, final String sqlStatement, final OutputStream outputStream) throws Exception {
+	private void writeStatementStructure(final Connection connection, final String sqlStatement, final OutputStream outputStream) throws Exception {
+		if (dataWriter.getStructureFileExtension() != null) {
+			dataWriter.writeStatementStructure(connection, sqlStatement, outputStream);
+			return;
+		}
+
 		try (JsonWriter jsonWriter = new JsonWriter(outputStream)) {
 			jsonWriter.openJsonObject();
 
@@ -1011,38 +998,38 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 			} else {
 				if (compression == FileCompressionType.ZIP) {
 					if (!StringUtilities.endsWithIgnoreCase(outputFilePath, ".zip")) {
-						if (!StringUtilities.endsWithIgnoreCase(outputFilePath, "." + getFileExtension())) {
-							outputFilePath = outputFilePath + "." + getFileExtension();
+						if (!StringUtilities.endsWithIgnoreCase(outputFilePath, "." + dataWriter.getFileExtension())) {
+							outputFilePath = outputFilePath + "." + dataWriter.getFileExtension();
 						}
 
 						outputFilePath = outputFilePath + ".zip";
 					}
 				} else if (compression == FileCompressionType.TARGZ) {
 					if (!StringUtilities.endsWithIgnoreCase(outputFilePath, ".tar.gz")) {
-						if (!StringUtilities.endsWithIgnoreCase(outputFilePath, "." + getFileExtension())) {
-							outputFilePath = outputFilePath + "." + getFileExtension();
+						if (!StringUtilities.endsWithIgnoreCase(outputFilePath, "." + dataWriter.getFileExtension())) {
+							outputFilePath = outputFilePath + "." + dataWriter.getFileExtension();
 						}
 
 						outputFilePath = outputFilePath + ".tar.gz";
 					}
 				} else if (compression == FileCompressionType.TGZ) {
 					if (!StringUtilities.endsWithIgnoreCase(outputFilePath, ".tgz")) {
-						if (!StringUtilities.endsWithIgnoreCase(outputFilePath,"." + getFileExtension())) {
-							outputFilePath = outputFilePath + "." + getFileExtension();
+						if (!StringUtilities.endsWithIgnoreCase(outputFilePath,"." + dataWriter.getFileExtension())) {
+							outputFilePath = outputFilePath + "." + dataWriter.getFileExtension();
 						}
 
 						outputFilePath = outputFilePath + ".tgz";
 					}
 				} else if (compression == FileCompressionType.GZ) {
 					if (!StringUtilities.endsWithIgnoreCase(outputFilePath, ".gz")) {
-						if (!StringUtilities.endsWithIgnoreCase(outputFilePath, "." + getFileExtension())) {
-							outputFilePath = outputFilePath + "." + getFileExtension();
+						if (!StringUtilities.endsWithIgnoreCase(outputFilePath, "." + dataWriter.getFileExtension())) {
+							outputFilePath = outputFilePath + "." + dataWriter.getFileExtension();
 						}
 
 						outputFilePath = outputFilePath + ".gz";
 					}
-				} else if (!StringUtilities.endsWithIgnoreCase(outputFilePath, "." + getFileExtension())) {
-					outputFilePath = outputFilePath + "." + getFileExtension();
+				} else if (!StringUtilities.endsWithIgnoreCase(outputFilePath, "." + dataWriter.getFileExtension())) {
+					outputFilePath = outputFilePath + "." + dataWriter.getFileExtension();
 				}
 
 				if (new File(outputFilePath).exists()) {
@@ -1069,8 +1056,6 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 					logOutputStream = new FileOutputStream(new File(outputFilePath + "." + DateUtilities.formatDate("yyyy-MM-dd_HH-mm-ss", LocalDateTime.now()) + ".log"));
 
 					logToFile(logOutputStream, getConfigurationLogString(new File(outputFilePath).getName(), sqlStatement)
-							+ (StringUtilities.isNotBlank(dateFormatPattern) ? "DateFormatPattern: " + dateFormatPattern + "\n" : "")
-							+ (StringUtilities.isNotBlank(dateTimeFormatPattern) ? "DateTimeFormatPattern: " + dateTimeFormatPattern + "\n" : "")
 							+ (databaseTimeZone != null && !databaseTimeZone.equals(exportDataTimeZone) ? "DatabaseZoneId: " + databaseTimeZone + "\nExportDataZoneId: " + exportDataTimeZone + "\n" : ""));
 				}
 
@@ -1084,8 +1069,8 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 					outputStream = ZipUtilities.openNewZipOutputStream(new FileOutputStream(new File(outputFilePath)));
 					String entryFileName = new File(outputFilePath).getName();
 					entryFileName = entryFileName.substring(0, entryFileName.length() - 4);
-					if (!StringUtilities.endsWithIgnoreCase(entryFileName, "." + getFileExtension())) {
-						entryFileName += "." + getFileExtension();
+					if (!StringUtilities.endsWithIgnoreCase(entryFileName, "." + dataWriter.getFileExtension())) {
+						entryFileName += "." + dataWriter.getFileExtension();
 					}
 					final ZipEntry entry = new ZipEntry(entryFileName);
 					entry.setTime(ZonedDateTime.now().toInstant().toEpochMilli());
@@ -1134,18 +1119,10 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 					}
 				}
 
-				openWriter(outputStream);
-
 				try (ResultSet resultSet = statement.executeQuery(sqlStatement)) {
 					final ResultSetMetaData metaData = resultSet.getMetaData();
-
-					// Scan headers
-					final List<String> columnNames = new ArrayList<>();
-					final List<String> columnTypes = new ArrayList<>();
-					for (int i = 1; i <= metaData.getColumnCount(); i++) {
-						columnNames.add(metaData.getColumnName(i));
-						columnTypes.add(metaData.getColumnTypeName(i));
-					}
+					final List<DataColumn> columns = DataColumn.fromMetaData(metaData);
+					final int columnCount = columns.size();
 
 					if (currentItemName == null) {
 						itemsDone = 0;
@@ -1161,34 +1138,32 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 						signalItemProgress();
 					}
 
-					startOutput(connection, sqlStatement, columnNames);
+					dataWriter.open(outputStream, sqlStatement, columns);
+					// The writer closes the output stream now
+					outputStream = null;
 
 					// Write values
 					while (resultSet.next() && !cancel) {
-						startTableLine();
-						for (int columnIndex = 1; columnIndex <= metaData.getColumnCount(); columnIndex++) {
-							final String columnName = metaData.getColumnName(columnIndex);
+						final List<Object> values = new ArrayList<>(columnCount);
+						for (int columnIndex = 1; columnIndex <= columnCount; columnIndex++) {
+							final int columnType = columns.get(columnIndex - 1).getJdbcType();
 							Object value = dbValueConverter.convert(metaData, resultSet, columnIndex, outputFilePath);
-							if (value != null && value instanceof Date && metaData.getColumnType(columnIndex) == Types.DATE) {
+							if (value != null && value instanceof Date && columnType == Types.DATE) {
 								value = DateUtilities.changeDateTimeZone((Date) value, ZoneId.of(databaseTimeZone), ZoneId.of(exportDataTimeZone));
-								writeDateColumn(columnName, DateUtilities.getLocalDateForDate((Date) value));
-							} else if (value != null && value instanceof LocalDateTime && metaData.getColumnType(columnIndex) == Types.DATE) {
+								value = DateUtilities.getLocalDateForDate((Date) value);
+							} else if (value != null && value instanceof LocalDateTime && columnType == Types.DATE) {
 								value = DateUtilities.changeDateTimeZone((LocalDateTime) value, ZoneId.of(databaseTimeZone), ZoneId.of(exportDataTimeZone));
-								writeDateColumn(columnName, ((LocalDateTime) value).toLocalDate());
-							} else if (value != null && value instanceof LocalDate) {
-								writeDateColumn(columnName, (LocalDate) value);
-							} else if (value != null && value instanceof ZonedDateTime && metaData.getColumnType(columnIndex) == Types.DATE) {
+								value = ((LocalDateTime) value).toLocalDate();
+							} else if (value != null && value instanceof ZonedDateTime && columnType == Types.DATE) {
 								value = DateUtilities.changeDateTimeZone((ZonedDateTime) value, ZoneId.of(exportDataTimeZone));
-								writeDateColumn(columnName, ((ZonedDateTime) value).toLocalDate());
+								value = ((ZonedDateTime) value).toLocalDate();
 							} else if (value != null && value instanceof Date) {
 								value = DateUtilities.changeDateTimeZone((Date) value, ZoneId.of(databaseTimeZone), ZoneId.of(exportDataTimeZone));
-								writeDateTimeColumn(columnName, DateUtilities.getLocalDateTimeForDate((Date) value));
+								value = DateUtilities.getLocalDateTimeForDate((Date) value);
 							} else if (value != null && value instanceof LocalDateTime) {
 								value = DateUtilities.changeDateTimeZone((LocalDateTime) value, ZoneId.of(databaseTimeZone), ZoneId.of(exportDataTimeZone));
-								writeDateTimeColumn(columnName, (LocalDateTime) value);
 							} else if (value != null && value instanceof ZonedDateTime) {
 								value = DateUtilities.changeDateTimeZone((ZonedDateTime) value, ZoneId.of(exportDataTimeZone));
-								writeDateTimeColumn(columnName, (ZonedDateTime) value);
 							} else if (value != null && value instanceof File) {
 								if (compression == FileCompressionType.ZIP) {
 									overallExportedDataAmountRaw += ZipUtilities.getDataSizeUncompressed((File) value);
@@ -1208,12 +1183,10 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 									overallExportedDataAmountRaw += ((File) value).length();
 								}
 								value = ((File) value).getName();
-								writeColumn(columnName, value);
-							} else {
-								writeColumn(columnName, value);
 							}
+							values.add(value);
 						}
-						endTableLine();
+						dataWriter.writeItem(values);
 
 						if (currentItemName == null) {
 							itemsDone++;
@@ -1229,10 +1202,10 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 						statement.cancel();
 					}
 
-					endOutput();
+					if (!cancel) {
+						dataWriter.finish();
+					}
 				}
-
-				closeWriter();
 
 				if (currentItemName == null) {
 					exportedLines = itemsDone;
@@ -1275,7 +1248,7 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 					logToFile(logOutputStream, "Time elapsed: " + DateUtilities.getHumanReadableTimespanEnglish(Duration.between(startTimeSub, endTimeSub), true));
 				}
 
-				overallExportedLines += exportedLines;
+				overallExportedLines += (int) exportedLines;
 			}
 		} catch (final SQLException sqle) {
 			errorOccurred = true;
@@ -1289,7 +1262,7 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 			}
 			throw e;
 		} finally {
-			closeWriter();
+			Utilities.closeQuietly(dataWriter);
 
 			Utilities.closeQuietly(outputStream);
 			Utilities.closeQuietly(logOutputStream);
@@ -1422,94 +1395,28 @@ public abstract class AbstractDbExportWorker extends WorkerDual<Boolean> {
 	 * @param sqlStatement the exported statement
 	 * @return the configuration as text with one line per parameter
 	 */
-	public abstract String getConfigurationLogString(String fileName, String sqlStatement);
+	public String getConfigurationLogString(final String fileName, final String sqlStatement) {
+		String configurationLogString = "File: " + fileName + "\n"
+				+ "Format: " + dataWriter.getFileExtension().toUpperCase() + "\n";
 
-	/**
-	 * Returns the file extension of the export format.
-	 *
-	 * @return the file extension without dot, e.g. "csv"
-	 */
-	protected abstract String getFileExtension();
+		if (compression == FileCompressionType.ZIP) {
+			configurationLogString += "Compression: zip\n";
+			if (zipPassword != null) {
+				configurationLogString += "ZipPassword: true\n";
+			}
+		} else if (compression == FileCompressionType.TARGZ) {
+			configurationLogString += "Compression: targz\n";
+		} else if (compression == FileCompressionType.TGZ) {
+			configurationLogString += "Compression: tgz\n";
+		} else if (compression == FileCompressionType.GZ) {
+			configurationLogString += "Compression: gz\n";
+		}
 
-	/**
-	 * Opens the writer of the export format.
-	 *
-	 * @param outputStream the stream to write to (closed by {@link #closeWriter()})
-	 * @throws Exception if the writer cannot be opened
-	 */
-	protected abstract void openWriter(OutputStream outputStream) throws Exception;
+		configurationLogString += "SqlStatement: " + sqlStatement + "\n"
+				+ "CreateBlobFiles: " + createBlobFiles + "\n"
+				+ "CreateClobFiles: " + createClobFiles + "\n"
+				+ dataWriter.getConfigurationLogString();
 
-	/**
-	 * Starts the output of an exported statement, e.g. writes the CSV header.
-	 *
-	 * @param connection the database connection
-	 * @param sqlStatement the exported statement
-	 * @param columnNames the column names of the result
-	 * @throws Exception if the output cannot be written
-	 */
-	protected abstract void startOutput(Connection connection, String sqlStatement, List<String> columnNames) throws Exception;
-
-	/**
-	 * Starts a new data line.
-	 *
-	 * @throws Exception if the output cannot be written
-	 */
-	protected abstract void startTableLine() throws Exception;
-
-	/**
-	 * Writes a value of the current data line.
-	 *
-	 * @param columnName the column name
-	 * @param value the value (String, Number, Boolean, or file name of a lob file), or null
-	 * @throws Exception if the output cannot be written
-	 */
-	protected abstract void writeColumn(String columnName, Object value) throws Exception;
-
-	/**
-	 * Writes a date value of the current data line.
-	 *
-	 * @param columnName the column name
-	 * @param value the date value
-	 * @throws Exception if the output cannot be written
-	 */
-	protected abstract void writeDateColumn(String columnName, LocalDate value) throws Exception;
-
-	/**
-	 * Writes a date time value of the current data line.
-	 *
-	 * @param columnName the column name
-	 * @param value the date time value (in the export data time zone)
-	 * @throws Exception if the output cannot be written
-	 */
-	protected abstract void writeDateTimeColumn(String columnName, LocalDateTime value) throws Exception;
-
-	/**
-	 * Writes a date time value with time zone of the current data line.
-	 *
-	 * @param columnName the column name
-	 * @param value the date time value (in the export data time zone)
-	 * @throws Exception if the output cannot be written
-	 */
-	protected abstract void writeDateTimeColumn(String columnName, ZonedDateTime value) throws Exception;
-
-	/**
-	 * Ends the current data line.
-	 *
-	 * @throws Exception if the output cannot be written
-	 */
-	protected abstract void endTableLine() throws Exception;
-
-	/**
-	 * Ends the output of an exported statement.
-	 *
-	 * @throws Exception if the output cannot be written
-	 */
-	protected abstract void endOutput() throws Exception;
-
-	/**
-	 * Closes the writer and its output stream. May be called several times.
-	 *
-	 * @throws Exception if the writer cannot be closed
-	 */
-	protected abstract void closeWriter() throws Exception;
+		return configurationLogString;
+	}
 }

@@ -18,15 +18,17 @@ Mandatory parameters for database export
 
 Optional parameters for database export
 	-x exportformat: Data export format, default format is CSV
-		exportformat: CSV | JSON | YAML | XML | SQL | VCF | KDBX
+		exportformat: CSV | JSON | YAML | XML | SQL | VCF | KDBX | PARQUET
 		(Don't forget to beautify json for human readable data)
+		PARQUET writes typed columns, it is a binary format and cannot be written to console
 	-n 'NULL': Set a string for null values (Only for csv and xml, default is '')
 	-file: Read statement or tablepattern from text file
 	-l: Log export information in .log files
 	-v: Progress and e.t.a. output in terminal
-	-z: Output as zipfile (Not for console output, same as "-compress zip")
-	-compress <compresstype>: Compress output (Not for console output)
-		compresstype: ZIP | TARGZ | TGZ | GZ
+	-z: Output as zipfile (Not for console output, same as "-compress zip", not for PARQUET and KDBX)
+	-compress <compresstype>: Compress output (Not for console output, not for KDBX)
+		compresstype: NONE | ZIP | TARGZ | TGZ | GZ
+		for PARQUET the internal compression of the Parquet file: UNCOMPRESSED | SNAPPY | GZIP | ZSTD | LZ4_RAW, default ZSTD
 	-zippassword '<zippassword>' (using AES-256 by default, not supported by Windows)
 	-kdbxpassword '<kdbxpassword>' (for KDBX datatype)
 	-kdbxgrouppath '<columnname>': Column containing the group path of each KDBX entry, e.g. 'Internet/Mail' (relative to the root group, missing groups are created, the column is not stored as entry field)

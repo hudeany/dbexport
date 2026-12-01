@@ -18,6 +18,7 @@ import de.soderer.console.SimpleConsoleInput;
 import de.soderer.dbexport.DbExport;
 import de.soderer.dbexport.DbExportDefinition;
 import de.soderer.dbexport.DbExportDefinition.DataType;
+import de.soderer.parquet.ParquetCompression;
 import de.soderer.utilities.DateUtilities;
 import de.soderer.utilities.FileCompressionType;
 import de.soderer.utilities.FileUtilities;
@@ -266,7 +267,12 @@ public class ExportMenu extends ConsoleMenu {
 				autoCompletionStrings.add("l");
 				System.out.println("  " + Utilities.rightPad("v)", bulletSize) + " " + Utilities.rightPad("Verbose terminal output:", nameSize) + dbExportDefinition.isVerbose());
 				autoCompletionStrings.add("v");
-				if (!"console".equalsIgnoreCase(dbExportDefinition.getOutputpath())) {
+				if (dbExportDefinition.getDataType() == DataType.PARQUET) {
+					// For PARQUET the compression is the internal compression of the Parquet pages
+					System.out.println("  " + Utilities.rightPad("compression)", bulletSize) + " " + Utilities.rightPad("Parquet compression:", nameSize) + dbExportDefinition.getCompressionName());
+					autoCompletionStrings.add("compression");
+				} else if (!"console".equalsIgnoreCase(dbExportDefinition.getOutputpath()) && dbExportDefinition.getDataType() != DataType.KDBX) {
+					// A KDBX file is compressed and encrypted already
 					System.out.println("  " + Utilities.rightPad("compression)", bulletSize) + " " + Utilities.rightPad("Output compression (zip, targz, tgz, gz, none) (Not for console output):", nameSize)
 					+ (dbExportDefinition.getCompression() != null ? dbExportDefinition.getCompression().name() : "None"));
 					autoCompletionStrings.add("compression");
@@ -303,6 +309,12 @@ public class ExportMenu extends ConsoleMenu {
 				if (dbExportDefinition.getDataType() == DataType.KDBX) {
 					System.out.println("  " + Utilities.rightPad("kdbxpassword)", bulletSize) + " " + Utilities.rightPad("KDBX file password:", nameSize) + (dbExportDefinition.getKdbxPassword() == null ? "<empty>" : "***"));
 					autoCompletionStrings.add("kdbxpassword");
+					System.out.println("  " + Utilities.rightPad("kdbxgrouppath)", bulletSize) + " " + Utilities.rightPad("KDBX group path column:", nameSize) + (dbExportDefinition.getKdbxGroupPathColumnName() == null ? "<none>" : dbExportDefinition.getKdbxGroupPathColumnName()));
+					autoCompletionStrings.add("kdbxgrouppath");
+					System.out.println("  " + Utilities.rightPad("kdbxgroupseparator)", bulletSize) + " " + Utilities.rightPad("KDBX group path separator:", nameSize) + "'" + dbExportDefinition.getKdbxGroupPathSeparator() + "'");
+					autoCompletionStrings.add("kdbxgroupseparator");
+					System.out.println("  " + Utilities.rightPad("kdbxrootgroup)", bulletSize) + " " + Utilities.rightPad("KDBX root group name:", nameSize) + dbExportDefinition.getKdbxRootGroupName());
+					autoCompletionStrings.add("kdbxrootgroup");
 				}
 				if (dbExportDefinition.getDbVendor() != DbVendor.SQLite) {
 					System.out.println("  " + Utilities.rightPad("f)", bulletSize) + " " + Utilities.rightPad("Number and datetime format locale:", nameSize) + dbExportDefinition.getDateFormatLocale());
@@ -374,6 +386,20 @@ public class ExportMenu extends ConsoleMenu {
 								getParentMenu().getMessages().add("Canceled by user");
 							} else {
 								dbExportDefinition.setDataType(DataType.getFromString(importformatString));
+								// Format specific settings are rejected for other formats, so they must not survive a format change
+								if (dbExportDefinition.getDataType() != DataType.PARQUET) {
+									dbExportDefinition.setParquetCompression(null);
+								}
+								if (dbExportDefinition.getDataType() == DataType.PARQUET || dbExportDefinition.getDataType() == DataType.KDBX) {
+									// PARQUET and KDBX are compressed internally, a file compression is rejected for them
+									dbExportDefinition.setCompression(null);
+									dbExportDefinition.setZipPassword(null);
+								}
+								if (dbExportDefinition.getDataType() != DataType.KDBX) {
+									dbExportDefinition.setKdbxGroupPathColumnName(null);
+									dbExportDefinition.setKdbxGroupPathSeparator(null);
+									dbExportDefinition.setKdbxRootGroupName(null);
+								}
 							}
 							break;
 						} catch (final Exception e) {
@@ -392,16 +418,30 @@ public class ExportMenu extends ConsoleMenu {
 				} else if ("v".equalsIgnoreCase(choice)) {
 					dbExportDefinition.setVerbose(!dbExportDefinition.isVerbose());
 				} else if ("compression".equalsIgnoreCase(choice)) {
-					System.out.println();
-					System.out.println("Please enter compression type (zip, targz, tgz, gz, none");
-					final String compressionValueString = new SimpleConsoleInput().withPrompt(" > ").readInput();
-					FileCompressionType compressionType;
-					try {
-						compressionType = FileCompressionType.getFromString(compressionValueString);
-					} catch (@SuppressWarnings("unused") final Exception e) {
-						compressionType = null;
+					if (dbExportDefinition.getDataType() == DataType.PARQUET) {
+						while (true) {
+							try {
+								final String parquetCompressionString = askForSelection("Please select Parquet compression", Stream.of(ParquetCompression.values()).map(Enum::name).collect(Collectors.toList()));
+								if (parquetCompressionString == null) {
+									getParentMenu().getMessages().add("Canceled by user");
+								} else {
+									dbExportDefinition.setCompressionByName(parquetCompressionString);
+								}
+								break;
+							} catch (final Exception e) {
+								System.out.println(ConsoleUtilities.getAnsiColoredText(e.getMessage(), TextColor.Light_red));
+							}
+						}
+					} else {
+						System.out.println();
+						System.out.println("Please enter compression type (zip, targz, tgz, gz, none)");
+						final String compressionValueString = new SimpleConsoleInput().withPrompt(" > ").readInput();
+						try {
+							dbExportDefinition.setCompressionByName(compressionValueString);
+						} catch (@SuppressWarnings("unused") final Exception e) {
+							dbExportDefinition.setCompression(null);
+						}
 					}
-					dbExportDefinition.setCompression(compressionType);
 				} else if ("zippassword".equalsIgnoreCase(choice)) {
 					System.out.println();
 					System.out.println("Please enter zip password");
@@ -412,6 +452,21 @@ public class ExportMenu extends ConsoleMenu {
 					System.out.println("Please enter KDBX password");
 					final char[] kdbxPasswordArray = new PasswordConsoleInput().withPrompt(" > ").readInput();
 					dbExportDefinition.setKdbxPassword(kdbxPasswordArray);
+				} else if ("kdbxgrouppath".equalsIgnoreCase(choice)) {
+					System.out.println();
+					System.out.println("Please enter the name of the column containing the KDBX group path (Blank => No grouping)");
+					final String groupPathColumnName = new SimpleConsoleInput().withPrompt(" > ").readInput();
+					dbExportDefinition.setKdbxGroupPathColumnName(groupPathColumnName);
+				} else if ("kdbxgroupseparator".equalsIgnoreCase(choice)) {
+					System.out.println();
+					System.out.println("Please enter the KDBX group path separator (Blank => '/')");
+					final String groupPathSeparator = new SimpleConsoleInput().withPrompt(" > ").readInput();
+					dbExportDefinition.setKdbxGroupPathSeparator(groupPathSeparator);
+				} else if ("kdbxrootgroup".equalsIgnoreCase(choice)) {
+					System.out.println();
+					System.out.println("Please enter the KDBX root group name (Blank => 'Root')");
+					final String rootGroupName = new SimpleConsoleInput().withPrompt(" > ").readInput();
+					dbExportDefinition.setKdbxRootGroupName(rootGroupName);
 				} else if ("zipcrypto".equalsIgnoreCase(choice)) {
 					dbExportDefinition.setUseZipCrypto(!dbExportDefinition.isUseZipCrypto());
 				} else if ("e".equalsIgnoreCase(choice)) {

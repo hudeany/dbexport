@@ -62,6 +62,10 @@ public class DefaultDBValueConverter {
 	 * File extension of the export format (e.g. "csv"), removed from the lob file names.
 	 */
 	protected String fileExtension;
+	/**
+	 * Whether binary data is returned as byte[] instead of a Base64 encoded String.
+	 */
+	protected boolean binaryAsBytes = false;
 
 	/**
 	 * Creates the converter.
@@ -80,6 +84,26 @@ public class DefaultDBValueConverter {
 		this.createBlobFiles = createBlobFiles;
 		this.createClobFiles = createClobFiles;
 		this.fileExtension = fileExtension;
+	}
+
+	/**
+	 * Sets whether binary data is returned as byte[] instead of a Base64 encoded String (default: false). Used for
+	 * export formats, which store binary data natively.
+	 *
+	 * @param binaryAsBytes true to return binary data as byte[]
+	 */
+	public void setBinaryAsBytes(final boolean binaryAsBytes) {
+		this.binaryAsBytes = binaryAsBytes;
+	}
+
+	/**
+	 * Returns binary data in the configured representation (see {@link #setBinaryAsBytes(boolean)}).
+	 *
+	 * @param data the binary data
+	 * @return the data as byte[], or Base64 encoded as String
+	 */
+	protected Object encodeBinary(final byte[] data) {
+		return binaryAsBytes ? data : Base64.getEncoder().encodeToString(data);
 	}
 
 	/**
@@ -106,7 +130,7 @@ public class DefaultDBValueConverter {
 			} else {
 				try (InputStream input = blob.getBinaryStream()) {
 					final byte[] data = IoUtilities.toByteArray(input);
-					value = Base64.getEncoder().encodeToString(data);
+					value = encodeBinary(data);
 				}
 			}
 		} else if (columnTypeCode == Types.CLOB) {
@@ -161,7 +185,12 @@ public class DefaultDBValueConverter {
 			lobOutputFilePathPrefix = lobOutputFilePathPrefix.substring(0, lobOutputFilePathPrefix.length() - (fileExtension.length() + 1));
 		}
 		// Via the absolute file, so the lob files of an export file without directory are created next to it (and not in the temp directory)
-		final File lobOutputFile = File.createTempFile(new File(lobOutputFilePathPrefix).getName() + "_", "." + lobType + (compressionType != null ? "." + compressionType.getDefaultFileExtension() : ""), new File(exportFilePath).getAbsoluteFile().getParentFile());
+		// File.createTempFile() requires a prefix of at least 3 characters, so short export file names (e.g. "a.csv") are padded
+		final StringBuilder lobFileNamePrefix = new StringBuilder(new File(lobOutputFilePathPrefix).getName()).append('_');
+		while (lobFileNamePrefix.length() < 3) {
+			lobFileNamePrefix.append('_');
+		}
+		final File lobOutputFile = File.createTempFile(lobFileNamePrefix.toString(), "." + lobType + (compressionType != null ? "." + compressionType.getDefaultFileExtension() : ""), new File(exportFilePath).getAbsoluteFile().getParentFile());
 
 		try {
 			OutputStream outputStream = null;

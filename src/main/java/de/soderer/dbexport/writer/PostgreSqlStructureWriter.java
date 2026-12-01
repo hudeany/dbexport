@@ -1,4 +1,4 @@
-package de.soderer.dbexport.worker;
+package de.soderer.dbexport.writer;
 
 import java.io.IOException;
 import java.io.Writer;

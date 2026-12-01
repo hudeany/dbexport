@@ -32,7 +32,6 @@ import de.soderer.dbexport.console.ExportMenu;
 import de.soderer.dbexport.console.HelpMenu;
 import de.soderer.dbexport.console.PreferencesMenu;
 import de.soderer.dbexport.console.UpdateMenu;
-import de.soderer.dbexport.worker.AbstractDbExportWorker;
 import de.soderer.network.trustmanager.TrustManagerUtilities;
 import de.soderer.pac.PacScriptParser;
 import de.soderer.pac.utilities.ProxyConfiguration.ProxyConfigurationType;
@@ -124,6 +123,21 @@ public class DbExport extends UpdateableConsoleApplication implements WorkerPare
 	}
 
 	/**
+	 * Removes enclosing single or double quotes of a parameter value, which were not removed by the shell (e.g. when
+	 * read from a configuration).
+	 *
+	 * @param value the parameter value
+	 * @return the value without enclosing quotes
+	 */
+	private static String unquote(final String value) {
+		if (value.length() >= 2 && ((value.startsWith("\"") && value.endsWith("\"")) || (value.startsWith("'") && value.endsWith("'")))) {
+			return value.substring(1, value.length() - 1);
+		} else {
+			return value;
+		}
+	}
+
+	/**
 	 * Quotes a single command line argument for display (e.g. "Parameters: ..." in the console menu), so that it can be
 	 * copied into the native shell of the current operating system and arrives unchanged in the main method.
 	 * <ul>
@@ -185,7 +199,7 @@ public class DbExport extends UpdateableConsoleApplication implements WorkerPare
 	private int previousTerminalWidth = 0;
 
 	/** The worker. */
-	private AbstractDbExportWorker worker;
+	private DbExportWorker worker;
 
 	/**
 	 * The main method.
@@ -301,6 +315,9 @@ public class DbExport extends UpdateableConsoleApplication implements WorkerPare
 			final DbExportDefinition dbExportDefinition = new DbExportDefinition();
 			final ConnectionTestDefinition connectionTestDefinition = new ConnectionTestDefinition();
 
+			// Value of "-compress", which is interpreted for the export format after all parameters were read
+			String compressionParameter = null;
+
 			// Read the parameters
 			for (int i = 0; i < arguments.length; i++) {
 				boolean wasAllowedParam = createTrustStore;
@@ -351,7 +368,8 @@ public class DbExport extends UpdateableConsoleApplication implements WorkerPare
 						} else if (StringUtilities.isBlank(arguments[i])) {
 							throw new ParameterException(arguments[i - 1] + " " + arguments[i], "Invalid parameter for compress type");
 						} else {
-							dbExportDefinition.setCompression(FileCompressionType.getFromString(arguments[i]));
+							// Interpreted after all parameters were read, because it depends on the export format ("-x"), which may follow
+							compressionParameter = arguments[i];
 						}
 						wasAllowedParam = true;
 					} else if ("-zippassword".equalsIgnoreCase(arguments[i])) {
@@ -435,6 +453,36 @@ public class DbExport extends UpdateableConsoleApplication implements WorkerPare
 							throw new ParameterException(arguments[i - 1] + " " + arguments[i], "Invalid parameter stringquote escape character");
 						} else {
 							dbExportDefinition.setStringQuoteEscapeCharacter(arguments[i].charAt(0));
+						}
+						wasAllowedParam = true;
+					} else if ("-kdbxgrouppath".equalsIgnoreCase(arguments[i])) {
+						i++;
+						if (i >= arguments.length) {
+							throw new ParameterException(arguments[i - 1], "Missing value for parameter kdbxgrouppath");
+						} else if (arguments[i].isEmpty()) {
+							throw new ParameterException(arguments[i - 1] + " " + arguments[i], "Invalid empty value for parameter kdbxgrouppath");
+						} else {
+							dbExportDefinition.setKdbxGroupPathColumnName(unquote(arguments[i]));
+						}
+						wasAllowedParam = true;
+					} else if ("-kdbxgroupseparator".equalsIgnoreCase(arguments[i])) {
+						i++;
+						if (i >= arguments.length) {
+							throw new ParameterException(arguments[i - 1], "Missing value for parameter kdbxgroupseparator");
+						} else if (arguments[i].isEmpty()) {
+							throw new ParameterException(arguments[i - 1] + " " + arguments[i], "Invalid empty value for parameter kdbxgroupseparator");
+						} else {
+							dbExportDefinition.setKdbxGroupPathSeparator(unquote(arguments[i]));
+						}
+						wasAllowedParam = true;
+					} else if ("-kdbxrootgroup".equalsIgnoreCase(arguments[i])) {
+						i++;
+						if (i >= arguments.length) {
+							throw new ParameterException(arguments[i - 1], "Missing value for parameter kdbxrootgroup");
+						} else if (arguments[i].isEmpty()) {
+							throw new ParameterException(arguments[i - 1] + " " + arguments[i], "Invalid empty value for parameter kdbxrootgroup");
+						} else {
+							dbExportDefinition.setKdbxRootGroupName(unquote(arguments[i]));
 						}
 						wasAllowedParam = true;
 					} else if ("-noescapesequences".equalsIgnoreCase(arguments[i])) {
@@ -658,6 +706,14 @@ public class DbExport extends UpdateableConsoleApplication implements WorkerPare
 
 				if (!wasAllowedParam) {
 					throw new ParameterException(arguments[i], "Invalid parameter");
+				}
+			}
+
+			if (compressionParameter != null) {
+				try {
+					dbExportDefinition.setCompressionByName(compressionParameter);
+				} catch (final IllegalArgumentException e) {
+					throw new ParameterException("-compress " + compressionParameter, e.getMessage());
 				}
 			}
 

@@ -24,6 +24,7 @@
 	<property name="zip4j.version" value="2.11.6" />
 	<property name="kdbx.version" value="26.1.13" />
 	<property name="csv.version" value="26.2.0" />
+	<property name="parquet.version" value="26.0.0" />
 	<property name="json.version" value="26.2.20" />
 	<property name="vcf.version" value="26.1.9" />
 	<property name="proxyautoconfig.version" value="26.1.7" />
@@ -43,6 +44,7 @@
 	<property name="ojdbc11.version" value="23.26.3.0.0" />
 	<property name="orai18n.version" value="23.26.3.0.0" />
 	<property name="derby.version" value="10.17.1.0" />
+	<property name="bouncycastle.version" value="1.86" />
 
 	<patternset id="application.resources">
 		<include name="**/LanguageProperties*.properties" />
@@ -71,9 +73,11 @@
 		<getMavenDependency groupId="org.apache.poi" artifactId="poi-ooxml-full" version="${poi.version}" />
 		<getMavenDependency groupId="org.apache.xmlbeans" artifactId="xmlbeans" version="${xmlbeans.version}" />
 		<getMavenDependency groupId="net.lingala.zip4j" artifactId="zip4j" version="${zip4j.version}" />
+		<getMavenDependency groupId="org.bouncycastle" artifactId="bcprov-jdk18on" version="${bouncycastle.version}" />
 
 		<getDependency name="kdbx" version="${kdbx.version}" url="https://github.com/hudeany/kdbx/releases/download/{version}/kdbx-{version}.jar" />
 		<getDependency name="csv" version="${csv.version}" url="https://github.com/hudeany/csv/releases/download/{version}/csv-{version}.jar" />
+		<getDependency name="parquet" version="${parquet.version}" url="https://github.com/hudeany/parquet/releases/download/{version}/parquet-{version}.jar" />
 		<getDependency name="json" version="${json.version}" url="https://github.com/hudeany/json/releases/download/{version}/json-{version}.jar" />
 		<getDependency name="vcf" version="${vcf.version}" url="https://github.com/hudeany/vcf/releases/download/{version}/vcf-{version}.jar" />
 		<getDependency name="proxyautoconfig" version="${proxyautoconfig.version}" url="https://github.com/hudeany/ProxyAutoConfig/releases/download/{version}/proxyautoconfig-{version}.jar" />

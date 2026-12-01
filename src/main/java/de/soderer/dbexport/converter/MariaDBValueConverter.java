@@ -8,7 +8,6 @@ import java.sql.Clob;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.Types;
-import java.util.Base64;
 
 import de.soderer.utilities.FileCompressionType;
 import de.soderer.utilities.IoUtilities;
@@ -48,7 +47,7 @@ public class MariaDBValueConverter extends DefaultDBValueConverter {
 			} else {
 				try (InputStream dataStream = blob.getBinaryStream()) {
 					final byte[] data = IoUtilities.toByteArray(dataStream);
-					value = Base64.getEncoder().encodeToString(data);
+					value = encodeBinary(data);
 				}
 			}
 		} else if (columnTypeCode == Types.LONGVARCHAR) {

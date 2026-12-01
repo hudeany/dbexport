@@ -2,13 +2,13 @@
 
 **Export data from relational and NoSQL databases into files, from the command line, an interactive console menu or a Swing GUI.**
 
-DbExport writes the result of a SQL statement, or whole tables selected by name patterns, as CSV, JSON, YAML, XML, SQL, vCard or KeePass files. The output can be compressed and password protected, written to the terminal, or replaced by a JSON description of the table structure.
+DbExport writes the result of a SQL statement, or whole tables selected by name patterns, as CSV, JSON, YAML, XML, SQL, vCard, KeePass or Apache Parquet files. The output can be compressed and password protected, written to the terminal, or replaced by a description of the table structure as JSON or as SQL DDL statements.
 
 ---
 
 ## Features
 
-- **Many export formats**: CSV, JSON, YAML, XML, SQL insert statements, vCards and KeePass databases
+- **Many export formats**: CSV, JSON, YAML, XML, SQL insert statements, vCards, KeePass databases and Apache Parquet files
 - **Statements or tables**: export a single SQL statement into one file, or many tables (with wildcards and exclusions) into one file per table
 - **Compressed output**: zip (optionally password protected with AES-256 or ZipCrypto), tar.gz, tgz and gz
 - **10 database vendors**: MySQL, MariaDB, Oracle, PostgreSQL, MS SQL Server, Firebird, SQLite, Derby, HSQL and Cassandra
@@ -16,7 +16,8 @@ DbExport writes the result of a SQL statement, or whole tables selected by name 
 - **Flexible formats**: locale, date, date time and decimal formats, time zone conversion, null value text, quoting and escaping
 - **Large objects**: blobs as base64 text or separate files, clobs as text or separate files
 - **Table structure**: export the columns, data types, keys, indices, foreign keys and constraints of tables as JSON
-  (usable with DbImport `-create -structure`)
+  (usable with DbImport `-create -structure`), or with `-x SQL` as SQL DDL statements (`CREATE TABLE`, `CREATE INDEX`,
+  foreign keys), for PostgreSQL in the format of `pg_dump --schema-only`
 - **Date placeholders**: `[YYYY]`, `[MM]`, `[DD]`, `[hh]`, `[mm]`, `[ss]` in output paths, e.g. for daily exports
 - **Secure connections**: TLS/SSL with your own TrustStore, which DbExport can also create for you
 - **Extras**: logging of each export and a database connection test
@@ -33,6 +34,7 @@ DbExport writes the result of a SQL statement, or whole tables selected by name 
 | SQL | `SQL` | `.sql` | `INSERT` statements, the table name is taken from the `FROM` clause |
 | vCard | `VCF` | `.vcf` | One vCard per data line |
 | KeePass | `KDBX` | `.kdbx` | One entry per data line below a single root group, password via `-kdbxpassword`, optional group path column via `-kdbxgrouppath` |
+| Apache Parquet | `PARQUET` | `.parquet` | Column oriented binary format with typed columns (e.g. for DuckDB, pandas, Spark), internally compressed via `-compress` (default: `ZSTD`), no dependency on Apache libraries |
 
 ## Supported databases
 
@@ -100,6 +102,13 @@ java -jar DbExport.jar -x KDBX -kdbxpassword 'secret' -kdbxgrouppath kdbx_group 
   -output ./accounts.kdbx
 ```
 
+Export a table as Parquet file for analysis with DuckDB, pandas or Spark:
+
+```bash
+java -jar DbExport.jar -x PARQUET postgresql localhost mydb myuser \
+  -export "SELECT * FROM orders" -output ./orders.parquet
+```
+
 Print a table of a SQLite database to the terminal:
 
 ```bash
@@ -111,6 +120,13 @@ Export the structure of some tables as JSON (no data):
 ```bash
 java -jar DbExport.jar postgresql localhost mydb myuser \
   -export "customer, orders" -output ./export -structure dbstructure.json
+```
+
+Export the structure of all tables as SQL DDL statements (no data), e.g. to create the tables in another database:
+
+```bash
+java -jar DbExport.jar -x SQL postgresql localhost mydb myuser \
+  -export "*" -output ./export -structure dbstructure.sql
 ```
 
 ## Command line reference
@@ -135,7 +151,7 @@ java -jar DbExport.jar [optional parameters] dbtype hostname[:port] dbname usern
 
 | Parameter | Description |
 |---|---|
-| `-x format` | `CSV` \| `JSON` \| `YAML` \| `XML` \| `SQL` \| `VCF` \| `KDBX` (default: `CSV`) |
+| `-x format` | `CSV` \| `JSON` \| `YAML` \| `XML` \| `SQL` \| `VCF` \| `KDBX` \| `PARQUET` (default: `CSV`) |
 | `-file` | Read the statement or table patterns from the text file given by `-export` |
 | `-e encoding` | Output encoding (default: UTF-8) |
 | `-n 'NULL'` | Text for null values (CSV and XML, default: empty text) |
@@ -169,11 +185,11 @@ java -jar DbExport.jar [optional parameters] dbtype hostname[:port] dbname usern
 
 | Parameter | Description |
 |---|---|
-| `-z` | Output as zip file (same as `-compress ZIP`) |
-| `-compress type` | Compress the output: `ZIP` \| `TARGZ` \| `TGZ` \| `GZ` (not for console output) |
+| `-z` | Output as zip file (same as `-compress ZIP`, not for `PARQUET` and `KDBX`) |
+| `-compress type` | Compress the output: `NONE` \| `ZIP` \| `TARGZ` \| `TGZ` \| `GZ` (not for console output and `KDBX`). For `PARQUET` the internal compression of the Parquet file: `UNCOMPRESSED` \| `SNAPPY` \| `GZIP` \| `ZSTD` \| `LZ4_RAW` (default: `ZSTD`) |
 | `-zippassword 'password'` | Password of zip files (AES-256 by default) |
 | `-useZipCrypto` | Use the weak ZipCrypto encryption instead of AES-256, which is supported by Windows |
-| `-structure filename` | Export the structure of the selected tables as JSON file instead of the data. A file name without directory is created in the output directory or next to the output file. |
+| `-structure filename` | Export the structure of the selected tables instead of the data: as JSON file, or with `-x SQL` as SQL DDL statements (`CREATE TABLE`, `CREATE INDEX`, foreign keys). For PostgreSQL the SQL structure is written in the format of `pg_dump --schema-only`, including schemas, types, functions, sequences, views, triggers and comments. Without file extension `.json` or `.sql` is appended. A file name without directory is created in the output directory or next to the output file. |
 | `-createOutputDirectoyIfNotExists` | Create the output directory if it is missing |
 | `-replaceAlreadyExistingFiles` | Replace already existing export files |
 | `-l` | Log the export information in a `.log` file next to the output file |

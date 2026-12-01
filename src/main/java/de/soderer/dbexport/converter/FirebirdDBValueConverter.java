@@ -4,7 +4,6 @@ import java.io.ByteArrayInputStream;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.Types;
-import java.util.Base64;
 
 import de.soderer.utilities.FileCompressionType;
 
@@ -37,7 +36,7 @@ public class FirebirdDBValueConverter extends DefaultDBValueConverter {
 			} else if (createBlobFiles) {
 				value = writeLobFile(exportFilePath, "blob", new ByteArrayInputStream(data));
 			} else {
-				value = Base64.getEncoder().encodeToString(data);
+				value = encodeBinary(data);
 			}
 		} else {
 			value = super.convert(metaData, resultSet, columnIndex, exportFilePath);

@@ -20,6 +20,8 @@ import java.util.TreeMap;
 import java.util.regex.Pattern;
 
 import de.soderer.dbexport.DbExportException;
+import de.soderer.dbexport.writer.PostgreSqlStructureWriter;
+import de.soderer.dbexport.writer.SqlStructureWriter;
 import de.soderer.utilities.db.DbUtilities;
 import de.soderer.utilities.db.data.DbVendor;
 
@@ -409,6 +411,11 @@ public class DbStructureSqlWriter implements SqlStructureWriter {
 			} else if ("bpchar".equalsIgnoreCase(type)) {
 				type = "char";
 			}
+		}
+
+		if (type.contains("()")) {
+			// Derby reports binary types with an empty length placeholder, e.g. "VARCHAR () FOR BIT DATA"
+			return columnSize > 0 && columnSize < UNLIMITED_COLUMN_SIZE ? type.replace("()", "(" + columnSize + ")") : type.replace(" ()", "").replace("()", "");
 		}
 
 		if (type.contains("(")) {

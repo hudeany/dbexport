@@ -4,7 +4,6 @@ import java.io.InputStream;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.Types;
-import java.util.Base64;
 
 import de.soderer.utilities.FileCompressionType;
 import de.soderer.utilities.IoUtilities;
@@ -44,7 +43,7 @@ public class PostgreSQLDBValueConverter extends DefaultDBValueConverter {
 				} else {
 					try (InputStream dataStream = resultSet.getBinaryStream(columnIndex)) {
 						final byte[] data = IoUtilities.toByteArray(dataStream);
-						value = Base64.getEncoder().encodeToString(data);
+						value = encodeBinary(data);
 					}
 				}
 			}

@@ -7,14 +7,16 @@ import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.TimeZone;
 
-import de.soderer.dbexport.worker.AbstractDbExportWorker;
-import de.soderer.dbexport.worker.DbCsvExportWorker;
-import de.soderer.dbexport.worker.DbJsonExportWorker;
-import de.soderer.dbexport.worker.DbKdbxExportWorker;
-import de.soderer.dbexport.worker.DbSqlExportWorker;
-import de.soderer.dbexport.worker.DbVcfExportWorker;
-import de.soderer.dbexport.worker.DbXmlExportWorker;
-import de.soderer.dbexport.worker.DbYamlExportWorker;
+import de.soderer.dbexport.writer.CsvDataWriter;
+import de.soderer.dbexport.writer.DataWriter;
+import de.soderer.dbexport.writer.JsonDataWriter;
+import de.soderer.dbexport.writer.KdbxDataWriter;
+import de.soderer.dbexport.writer.ParquetDataWriter;
+import de.soderer.dbexport.writer.SqlDataWriter;
+import de.soderer.dbexport.writer.VcfDataWriter;
+import de.soderer.dbexport.writer.XmlDataWriter;
+import de.soderer.dbexport.writer.YamlDataWriter;
+import de.soderer.parquet.ParquetCompression;
 import de.soderer.utilities.FileCompressionType;
 import de.soderer.utilities.StringUtilities;
 import de.soderer.utilities.Utilities;
@@ -67,7 +69,11 @@ public class DbExportDefinition extends DbConnectionDefinition {
 		/**
 		 * KeePass database file
 		 */
-		KDBX;
+		KDBX,
+		/**
+		 * Apache Parquet file (binary, column oriented)
+		 */
+		PARQUET;
 
 		/**
 		 * Returns the data type for its name.
@@ -117,6 +123,15 @@ public class DbExportDefinition extends DbConnectionDefinition {
 	/** The kdbx password */
 	private char[] kdbxPassword = null;
 
+	/** Name of the result column containing the group path of each KDBX entry, null for no grouping */
+	private String kdbxGroupPathColumnName = null;
+
+	/** Separator of group names within a KDBX group path */
+	private String kdbxGroupPathSeparator = KdbxDataWriter.DEFAULT_GROUP_PATH_SEPARATOR;
+
+	/** Name of the single root group of a KDBX file */
+	private String kdbxRootGroupName = KdbxDataWriter.DEFAULT_ROOT_GROUP_NAME;
+
 	private boolean useZipCrypto = false;
 
 	private String databaseTimeZone = TimeZone.getDefault().getID();
@@ -140,6 +155,9 @@ public class DbExportDefinition extends DbConnectionDefinition {
 
 	/** The indentation. */
 	private String indentation = "\t";
+
+	/** Compression of the pages of a Parquet file */
+	private ParquetCompression parquetCompression = ParquetDataWriter.DEFAULT_COMPRESSION;
 
 	/** The always quote. */
 	private boolean alwaysQuote = false;
@@ -525,6 +543,61 @@ public class DbExportDefinition extends DbConnectionDefinition {
 	}
 
 	/**
+	 * Sets the name of the result column containing the group path of each KDBX entry, e.g. "Internet/Mail" (relative
+	 * to the root group). The column itself is not stored as entry field.
+	 *
+	 * @param kdbxGroupPathColumnName the column name (case insensitive), or null or blank for no grouping
+	 */
+	public void setKdbxGroupPathColumnName(final String kdbxGroupPathColumnName) {
+		this.kdbxGroupPathColumnName = StringUtilities.isBlank(kdbxGroupPathColumnName) ? null : kdbxGroupPathColumnName.trim();
+	}
+
+	/**
+	 * Returns the name of the result column containing the group path of each KDBX entry.
+	 *
+	 * @return the column name, or null for no grouping
+	 */
+	public String getKdbxGroupPathColumnName() {
+		return kdbxGroupPathColumnName;
+	}
+
+	/**
+	 * Sets the separator of group names within a KDBX group path.
+	 *
+	 * @param kdbxGroupPathSeparator the separator, or null or empty for the default "/"
+	 */
+	public void setKdbxGroupPathSeparator(final String kdbxGroupPathSeparator) {
+		this.kdbxGroupPathSeparator = StringUtilities.isEmpty(kdbxGroupPathSeparator) ? KdbxDataWriter.DEFAULT_GROUP_PATH_SEPARATOR : kdbxGroupPathSeparator;
+	}
+
+	/**
+	 * Returns the separator of group names within a KDBX group path.
+	 *
+	 * @return the separator, default "/"
+	 */
+	public String getKdbxGroupPathSeparator() {
+		return kdbxGroupPathSeparator;
+	}
+
+	/**
+	 * Sets the name of the single root group of a KDBX file.
+	 *
+	 * @param kdbxRootGroupName the name, or null or blank for the default "Root"
+	 */
+	public void setKdbxRootGroupName(final String kdbxRootGroupName) {
+		this.kdbxRootGroupName = StringUtilities.isBlank(kdbxRootGroupName) ? KdbxDataWriter.DEFAULT_ROOT_GROUP_NAME : kdbxRootGroupName.trim();
+	}
+
+	/**
+	 * Returns the name of the single root group of a KDBX file.
+	 *
+	 * @return the name, default "Root"
+	 */
+	public String getKdbxRootGroupName() {
+		return kdbxRootGroupName;
+	}
+
+	/**
 	 * Get the optional kdbx password.
 	 *
 	 * @return kdbx password.
@@ -576,6 +649,119 @@ public class DbExportDefinition extends DbConnectionDefinition {
 	 */
 	public boolean isInterpretEscapeSequences() {
 		return interpretEscapeSequences;
+	}
+
+	/**
+	 * Sets the compression of the pages of a Parquet output file (only for the PARQUET format).
+	 *
+	 * @param parquetCompression the compression, or null for the default (ZSTD)
+	 */
+	public void setParquetCompression(final ParquetCompression parquetCompression) {
+		this.parquetCompression = parquetCompression == null ? ParquetDataWriter.DEFAULT_COMPRESSION : parquetCompression;
+	}
+
+	/**
+	 * Returns the compression of the pages of a Parquet output file.
+	 *
+	 * @return the compression, default ZSTD
+	 */
+	public ParquetCompression getParquetCompression() {
+		return parquetCompression;
+	}
+
+	/**
+	 * Parses the name of a Parquet compression (case insensitive). "NONE" is accepted for UNCOMPRESSED and "LZ4" for
+	 * LZ4_RAW.
+	 *
+	 * @param parquetCompressionString the name of the compression
+	 * @return the compression
+	 * @throws IllegalArgumentException if there is no compression with this name
+	 */
+	public static ParquetCompression parseParquetCompression(final String parquetCompressionString) {
+		final String name = parquetCompressionString == null ? "" : parquetCompressionString.trim().toUpperCase(Locale.ROOT);
+		if ("NONE".equals(name)) {
+			return ParquetCompression.UNCOMPRESSED;
+		} else if ("LZ4".equals(name)) {
+			return ParquetCompression.LZ4_RAW;
+		}
+		for (final ParquetCompression parquetCompressionValue : ParquetCompression.values()) {
+			if (parquetCompressionValue.name().equals(name)) {
+				return parquetCompressionValue;
+			}
+		}
+		throw new IllegalArgumentException("Invalid Parquet compression '" + parquetCompressionString + "', allowed values: " + getParquetCompressionNames());
+	}
+
+	/**
+	 * Sets the compression by its name, interpreted for the current data type: for PARQUET it is the compression of the
+	 * Parquet pages (UNCOMPRESSED, SNAPPY, GZIP, ZSTD, LZ4_RAW), for the other formats the compression of the output file
+	 * (ZIP, TARGZ, TGZ, GZ). "NONE" means no compression for all formats. The data type must be set before.
+	 *
+	 * @param compressionName the name of the compression (case insensitive)
+	 * @throws IllegalArgumentException if the name is no valid compression for the current data type
+	 */
+	public void setCompressionByName(final String compressionName) {
+		final String name = compressionName == null ? "" : compressionName.trim();
+		if (dataType == DataType.PARQUET) {
+			setCompression(null);
+			setParquetCompression(parseParquetCompression(name));
+		} else {
+			setParquetCompression(null);
+			if ("NONE".equalsIgnoreCase(name)) {
+				setCompression(null);
+			} else {
+				final FileCompressionType fileCompressionType;
+				try {
+					fileCompressionType = FileCompressionType.getFromString(name);
+				} catch (final Exception e) {
+					throw new IllegalArgumentException("Invalid compression '" + compressionName + "' for export format " + dataType + ", allowed values: " + getCompressionNames(dataType), e);
+				}
+				setCompression(fileCompressionType);
+			}
+		}
+	}
+
+	/**
+	 * Returns the name of the compression for the current data type (see {@link #setCompressionByName(String)}).
+	 *
+	 * @return the name of the Parquet compression for PARQUET, otherwise the name of the file compression or "NONE"
+	 */
+	public String getCompressionName() {
+		if (dataType == DataType.PARQUET) {
+			return parquetCompression.name();
+		} else {
+			return compression == null ? "NONE" : compression.name();
+		}
+	}
+
+	/**
+	 * Returns the names of the compressions allowed for a data type (see {@link #setCompressionByName(String)}).
+	 *
+	 * @param dataTypeForCompression the data type
+	 * @return the names separated by " | "
+	 */
+	public static String getCompressionNames(final DataType dataTypeForCompression) {
+		if (dataTypeForCompression == DataType.PARQUET) {
+			return getParquetCompressionNames();
+		} else {
+			return "NONE | ZIP | TARGZ | TGZ | GZ";
+		}
+	}
+
+	/**
+	 * Returns the names of the available Parquet compressions.
+	 *
+	 * @return the names separated by " | "
+	 */
+	public static String getParquetCompressionNames() {
+		final StringBuilder names = new StringBuilder();
+		for (final ParquetCompression parquetCompressionValue : ParquetCompression.values()) {
+			if (names.length() > 0) {
+				names.append(" | ");
+			}
+			names.append(parquetCompressionValue.name());
+		}
+		return names.toString();
 	}
 
 	/**
@@ -726,8 +912,26 @@ public class DbExportDefinition extends DbConnectionDefinition {
 			throw new DbExportException("ZipPassword is set without zip compression");
 		}
 
+		if (compression != null && (dataType == DataType.PARQUET || dataType == DataType.KDBX)) {
+			// For PARQUET "-compress" sets the internal compression of the Parquet pages, a KDBX file is compressed and encrypted already
+			throw new DbExportException("File compression " + compression.name() + " is not supported for export format " + dataType + (dataType == DataType.PARQUET ? ", use '-compress " + getParquetCompressionNames() + "' for the internal compression" : ""));
+		}
+
 		if (dataType == DataType.KDBX && kdbxPassword == null) {
 			throw new DbExportException("KDBX data type is set without kdbx password");
+		}
+
+		if ((dataType == DataType.KDBX || dataType == DataType.PARQUET) && exportStructureFilePath == null && ("console".equalsIgnoreCase(outputpath) || "gui".equalsIgnoreCase(outputpath))) {
+			throw new DbExportException("Binary export format " + dataType + " cannot be written to " + outputpath.toLowerCase());
+		}
+
+		if (dataType != DataType.KDBX
+				&& (kdbxGroupPathColumnName != null || !KdbxDataWriter.DEFAULT_GROUP_PATH_SEPARATOR.equals(kdbxGroupPathSeparator) || !KdbxDataWriter.DEFAULT_ROOT_GROUP_NAME.equals(kdbxRootGroupName))) {
+			throw new DbExportException("KDBX group settings are not supported for export format " + dataType);
+		}
+
+		if (parquetCompression != ParquetDataWriter.DEFAULT_COMPRESSION && dataType != DataType.PARQUET) {
+			throw new DbExportException("ParquetCompression is not supported for export format " + dataType);
 		}
 
 		if (alwaysQuote && dataType != DataType.CSV) {
@@ -912,117 +1116,94 @@ public class DbExportDefinition extends DbConnectionDefinition {
 	}
 
 	/**
-	 * Creates and configures the worker for the export format according to the current configuration.
+	 * Creates and configures the data writer for the export format according to the current configuration.
+	 *
+	 * @return the configured data writer
+	 */
+	public DataWriter createDataWriter() {
+		switch (getDataType()) {
+			case JSON:
+				final JsonDataWriter jsonDataWriter = new JsonDataWriter();
+				jsonDataWriter.setEncoding(getEncoding());
+				jsonDataWriter.setBeautify(isBeautify());
+				jsonDataWriter.setIndentation(getIndentation());
+				return jsonDataWriter;
+			case YAML:
+				final YamlDataWriter yamlDataWriter = new YamlDataWriter();
+				yamlDataWriter.setEncoding(getEncoding());
+				return yamlDataWriter;
+			case SQL:
+				final SqlDataWriter sqlDataWriter = new SqlDataWriter(getDbVendor());
+				sqlDataWriter.setEncoding(getEncoding());
+				sqlDataWriter.setDateFormatLocale(getDateFormatLocale());
+				sqlDataWriter.setDateFormat(getDateFormat());
+				sqlDataWriter.setDateTimeFormat(getDateTimeFormat());
+				sqlDataWriter.setDecimalSeparator(getDecimalSeparator());
+				return sqlDataWriter;
+			case VCF:
+				final VcfDataWriter vcfDataWriter = new VcfDataWriter();
+				vcfDataWriter.setEncoding(getEncoding());
+				return vcfDataWriter;
+			case XML:
+				final XmlDataWriter xmlDataWriter = new XmlDataWriter();
+				xmlDataWriter.setEncoding(getEncoding());
+				xmlDataWriter.setDateFormatLocale(getDateFormatLocale());
+				xmlDataWriter.setDateFormat(getDateFormat());
+				xmlDataWriter.setDateTimeFormat(getDateTimeFormat());
+				xmlDataWriter.setDecimalSeparator(getDecimalSeparator());
+				xmlDataWriter.setBeautify(isBeautify());
+				xmlDataWriter.setIndentation(getIndentation());
+				xmlDataWriter.setNullValueText(getNullValueString());
+				return xmlDataWriter;
+			case KDBX:
+				final KdbxDataWriter kdbxDataWriter = new KdbxDataWriter(getKdbxPassword());
+				kdbxDataWriter.setGroupPathColumnName(getKdbxGroupPathColumnName());
+				kdbxDataWriter.setGroupPathSeparator(getKdbxGroupPathSeparator());
+				kdbxDataWriter.setRootGroupName(getKdbxRootGroupName());
+				return kdbxDataWriter;
+			case PARQUET:
+				final ParquetDataWriter parquetDataWriter = new ParquetDataWriter();
+				parquetDataWriter.setCreateBlobFiles(isCreateBlobFiles());
+				parquetDataWriter.setCompression(getParquetCompression());
+				return parquetDataWriter;
+			case CSV:
+			default:
+				final CsvDataWriter csvDataWriter = new CsvDataWriter();
+				csvDataWriter.setEncoding(getEncoding());
+				csvDataWriter.setDateFormatLocale(getDateFormatLocale());
+				csvDataWriter.setDateFormat(getDateFormat());
+				csvDataWriter.setDateTimeFormat(getDateTimeFormat());
+				csvDataWriter.setDecimalSeparator(getDecimalSeparator());
+				csvDataWriter.setSeparator(getSeparator());
+				csvDataWriter.setStringQuote(getStringQuote());
+				csvDataWriter.setStringQuoteEscapeCharacter(getStringQuoteEscapeCharacter());
+				csvDataWriter.setInterpretEscapeSequences(isInterpretEscapeSequences());
+				csvDataWriter.setAlwaysQuote(isAlwaysQuote());
+				csvDataWriter.setBeautify(isBeautify());
+				csvDataWriter.setNoHeaders(isNoHeaders());
+				csvDataWriter.setNullValueText(getNullValueString());
+				return csvDataWriter;
+		}
+	}
+
+	/**
+	 * Creates and configures the export worker with the data writer for the export format according to the current
+	 * configuration.
 	 *
 	 * @param parent parent to signal the progress to, or null if it is set later
 	 * @return the configured worker
 	 */
-	public AbstractDbExportWorker getConfiguredWorker(final WorkerParentDual parent) {
-		AbstractDbExportWorker worker;
-		switch (getDataType()) {
-			case CSV:
-				worker = new DbCsvExportWorker(parent,
-						this,
-						isStatementFile(),
-						getSqlStatementOrTablelist(),
-						getOutputpath());
-				worker.setDateFormatLocale(getDateFormatLocale());
-				worker.setDateFormat(getDateFormat());
-				worker.setDateTimeFormat(getDateTimeFormat());
-				worker.setDecimalSeparator(getDecimalSeparator());
-				((DbCsvExportWorker) worker).setSeparator(getSeparator());
-				((DbCsvExportWorker) worker).setStringQuote(getStringQuote());
-				((DbCsvExportWorker) worker).setStringQuoteEscapeCharacter(getStringQuoteEscapeCharacter());
-				((DbCsvExportWorker) worker).setInterpretEscapeSequences(isInterpretEscapeSequences());
-				((DbCsvExportWorker) worker).setAlwaysQuote(isAlwaysQuote());
-				worker.setBeautify(isBeautify());
-				((DbCsvExportWorker) worker).setNoHeaders(isNoHeaders());
-				((DbCsvExportWorker) worker).setNullValueText(getNullValueString());
-				break;
-			case JSON:
-				worker = new DbJsonExportWorker(parent,
-						this,
-						isStatementFile(),
-						getSqlStatementOrTablelist(),
-						getOutputpath());
-				worker.setBeautify(isBeautify());
-				((DbJsonExportWorker) worker).setIndentation(getIndentation());
-				break;
-			case YAML:
-				worker = new DbYamlExportWorker(parent,
-						this,
-						isStatementFile(),
-						getSqlStatementOrTablelist(),
-						getOutputpath());
-				worker.setBeautify(isBeautify());
-				break;
-			case SQL:
-				worker = new DbSqlExportWorker(parent,
-						this,
-						isStatementFile(),
-						getSqlStatementOrTablelist(),
-						getOutputpath());
-				worker.setDateFormatLocale(getDateFormatLocale());
-				worker.setDateFormat(getDateFormat());
-				worker.setDateTimeFormat(getDateTimeFormat());
-				worker.setDecimalSeparator(getDecimalSeparator());
-				worker.setBeautify(isBeautify());
-				break;
-			case VCF:
-				worker = new DbVcfExportWorker(parent,
-						this,
-						isStatementFile(),
-						getSqlStatementOrTablelist(),
-						getOutputpath());
-				break;
-			case XML:
-				worker = new DbXmlExportWorker(parent,
-						this,
-						isStatementFile(),
-						getSqlStatementOrTablelist(),
-						getOutputpath());
-				worker.setDateFormatLocale(getDateFormatLocale());
-				worker.setDateFormat(getDateFormat());
-				worker.setDateTimeFormat(getDateTimeFormat());
-				worker.setDecimalSeparator(getDecimalSeparator());
-				worker.setBeautify(isBeautify());
-				((DbXmlExportWorker) worker).setIndentation(getIndentation());
-				((DbXmlExportWorker) worker).setNullValueText(getNullValueString());
-				break;
-			case KDBX:
-				worker = new DbKdbxExportWorker(parent,
-						this,
-						isStatementFile(),
-						getSqlStatementOrTablelist(),
-						getOutputpath(),
-						getKdbxPassword());
-				break;
-			default:
-				// default CSV
-				worker = new DbCsvExportWorker(parent,
-						this,
-						isStatementFile(),
-						getSqlStatementOrTablelist(),
-						getOutputpath());
-				worker.setDateFormatLocale(getDateFormatLocale());
-				worker.setDateFormat(getDateFormat());
-				worker.setDateTimeFormat(getDateTimeFormat());
-				worker.setDecimalSeparator(getDecimalSeparator());
-				((DbCsvExportWorker) worker).setSeparator(getSeparator());
-				((DbCsvExportWorker) worker).setStringQuote(getStringQuote());
-				((DbCsvExportWorker) worker).setStringQuoteEscapeCharacter(getStringQuoteEscapeCharacter());
-				((DbCsvExportWorker) worker).setInterpretEscapeSequences(isInterpretEscapeSequences());
-				((DbCsvExportWorker) worker).setAlwaysQuote(isAlwaysQuote());
-				worker.setBeautify(isBeautify());
-				((DbCsvExportWorker) worker).setNoHeaders(isNoHeaders());
-				((DbCsvExportWorker) worker).setNullValueText(getNullValueString());
-				break;
-		}
+	public DbExportWorker getConfiguredWorker(final WorkerParentDual parent) {
+		final DbExportWorker worker = new DbExportWorker(parent,
+				this,
+				isStatementFile(),
+				getSqlStatementOrTablelist(),
+				getOutputpath(),
+				createDataWriter());
 		worker.setLog(isLog());
 		worker.setCompression(getCompression());
 		worker.setZipPassword(getZipPassword());
 		worker.setUseZipCrypto(isUseZipCrypto());
-		worker.setEncoding(getEncoding());
 		worker.setCreateBlobFiles(isCreateBlobFiles());
 		worker.setCreateClobFiles(isCreateClobFiles());
 		worker.setExportStructureFilePath(getExportStructureFilePath());
@@ -1120,6 +1301,19 @@ public class DbExportDefinition extends DbConnectionDefinition {
 		if (!"\t".equals(getIndentation())) {
 			params += " " + "-i" + " " + DbExport.quoteCommandLineArgument(getIndentation());
 		}
+		if (getKdbxGroupPathColumnName() != null) {
+			params += " " + "-kdbxgrouppath" + " " + DbExport.quoteCommandLineArgument(getKdbxGroupPathColumnName());
+		}
+		if (!KdbxDataWriter.DEFAULT_GROUP_PATH_SEPARATOR.equals(getKdbxGroupPathSeparator())) {
+			params += " " + "-kdbxgroupseparator" + " " + DbExport.quoteCommandLineArgument(getKdbxGroupPathSeparator());
+		}
+		if (!KdbxDataWriter.DEFAULT_ROOT_GROUP_NAME.equals(getKdbxRootGroupName())) {
+			params += " " + "-kdbxrootgroup" + " " + DbExport.quoteCommandLineArgument(getKdbxRootGroupName());
+		}
+		if (getDataType() == DataType.PARQUET && getParquetCompression() != ParquetDataWriter.DEFAULT_COMPRESSION) {
+			// For PARQUET "-compress" sets the compression of the Parquet pages
+			params += " " + "-compress " + getParquetCompression().name();
+		}
 		if (isAlwaysQuote()) {
 			params += " " + "-a";
 		}
@@ -1185,6 +1379,9 @@ public class DbExportDefinition extends DbConnectionDefinition {
 			compression = null;
 			zipPassword = null;
 			kdbxPassword = null;
+			kdbxGroupPathColumnName = null;
+			kdbxGroupPathSeparator = KdbxDataWriter.DEFAULT_GROUP_PATH_SEPARATOR;
+			kdbxRootGroupName = KdbxDataWriter.DEFAULT_ROOT_GROUP_NAME;
 			useZipCrypto = false;
 			databaseTimeZone = TimeZone.getDefault().getID();
 			exportDataTimeZone = TimeZone.getDefault().getID();
@@ -1194,6 +1391,7 @@ public class DbExportDefinition extends DbConnectionDefinition {
 			stringQuoteEscapeCharacter = '"';
 			interpretEscapeSequences = true;
 			indentation = "\t";
+			parquetCompression = ParquetDataWriter.DEFAULT_COMPRESSION;
 			alwaysQuote = false;
 			createBlobFiles = false;
 			createClobFiles = false;
@@ -1218,6 +1416,9 @@ public class DbExportDefinition extends DbConnectionDefinition {
 			compression = otherDbExportDefinition.getCompression();
 			zipPassword = otherDbExportDefinition.getZipPassword();
 			kdbxPassword = otherDbExportDefinition.getKdbxPassword();
+			kdbxGroupPathColumnName = otherDbExportDefinition.getKdbxGroupPathColumnName();
+			kdbxGroupPathSeparator = otherDbExportDefinition.getKdbxGroupPathSeparator();
+			kdbxRootGroupName = otherDbExportDefinition.getKdbxRootGroupName();
 			useZipCrypto = otherDbExportDefinition.isUseZipCrypto();
 			databaseTimeZone = otherDbExportDefinition.getDatabaseTimeZone();
 			exportDataTimeZone = otherDbExportDefinition.getExportDataTimeZone();
@@ -1227,6 +1428,7 @@ public class DbExportDefinition extends DbConnectionDefinition {
 			stringQuoteEscapeCharacter = otherDbExportDefinition.getStringQuoteEscapeCharacter();
 			interpretEscapeSequences = otherDbExportDefinition.isInterpretEscapeSequences();
 			indentation = otherDbExportDefinition.getIndentation();
+			parquetCompression = otherDbExportDefinition.getParquetCompression();
 			alwaysQuote = otherDbExportDefinition.isAlwaysQuote();
 			createBlobFiles = otherDbExportDefinition.isCreateBlobFiles();
 			createClobFiles = otherDbExportDefinition.isCreateClobFiles();
