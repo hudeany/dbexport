@@ -9,7 +9,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
-import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
@@ -432,7 +431,7 @@ public class DbExportWorker extends WorkerDual<Boolean> {
 			} else {
 				signalItemStart("Scanning tables ...", null);
 				signalUnlimitedProgress();
-				final List<String> tablesToExport = getAvailableTables(connection, sqlStatementOrTablelist);
+				final List<String> tablesToExport = DbUtilities.getAvailableTables(connection, sqlStatementOrTablelist);
 				if ("*".equals(sqlStatementOrTablelist)) {
 					Collections.sort(tablesToExport);
 				}
@@ -730,108 +729,13 @@ public class DbExportWorker extends WorkerDual<Boolean> {
 		}
 	}
 
-	/**
-	 * Returns the names of the tables matching a table list (table name patterns with the wildcards "*" and "?", "!"
-	 * excludes tables).
-	 *
-	 * <p>
-	 * DbUtilities.getAvailableTables() combines several include patterns with AND for some database vendors (Oracle,
-	 * SQLite, Derby, Firebird, HSQL, MsSQL), so a list like "table_a, table_b" found no table. Therefore each include
-	 * pattern is resolved separately (together with all exclude patterns) and the results are combined.
-	 * </p>
-	 */
-	private static List<String> getAvailableTables(final Connection connection, final String tablelist) throws Exception {
-		final List<String> includePatterns = new ArrayList<>();
-		final List<String> excludePatterns = new ArrayList<>();
-		for (final String tablePattern : tablelist.split(",| |;|\\||\n")) {
-			if (StringUtilities.isNotBlank(tablePattern)) {
-				if (tablePattern.trim().startsWith("!")) {
-					excludePatterns.add(tablePattern.trim());
-				} else {
-					includePatterns.add(tablePattern.trim());
-				}
-			}
-		}
-
-		if (includePatterns.size() <= 1) {
-			return DbUtilities.getAvailableTables(connection, tablelist);
-		} else {
-			final String excludePart = excludePatterns.isEmpty() ? "" : " " + String.join(" ", excludePatterns);
-			final List<String> tableNames = new ArrayList<>();
-			final CaseInsensitiveSet foundTableNames = new CaseInsensitiveSet();
-			for (final String includePattern : includePatterns) {
-				for (final String tableName : DbUtilities.getAvailableTables(connection, includePattern + excludePart)) {
-					// A table may match several patterns, but is exported only once
-					if (foundTableNames.add(tableName)) {
-						tableNames.add(tableName);
-					}
-				}
-			}
-			return tableNames;
-		}
-	}
-
-	/**
-	 * Returns the default values of the columns of a table.
-	 *
-	 * <p>
-	 * DbUtilities.getColumnDefaultValues() only supports Oracle, HSQL, PostgreSQL, MySQL and MariaDB, for all other
-	 * vendors it uses a MySQL statement, which failed e.g. on Derby with "Syntax error: Encountered "schema"". For these
-	 * vendors the default values are read from the JDBC meta data.
-	 * </p>
-	 */
-	private static CaseInsensitiveMap<Object> getColumnDefaultValues(final Connection connection, final String tablename) throws Exception {
-		final DbVendor dbVendor = DbUtilities.getDbVendor(connection);
-		if (dbVendor == DbVendor.Oracle || dbVendor == DbVendor.HSQL || dbVendor == DbVendor.PostgreSQL || dbVendor == DbVendor.MySQL || dbVendor == DbVendor.MariaDB) {
-			return DbUtilities.getColumnDefaultValues(connection, tablename);
-		}
-
-		final DatabaseMetaData metaData = connection.getMetaData();
-		String schemaName = null;
-		String tableName = tablename;
-		if (tableName.contains(".")) {
-			schemaName = tableName.substring(0, tableName.lastIndexOf('.'));
-			tableName = tableName.substring(tableName.lastIndexOf('.') + 1);
-		} else {
-			try {
-				schemaName = connection.getSchema();
-			} catch (@SuppressWarnings("unused") final SQLException | AbstractMethodError e) {
-				// Not supported by the driver, search in all schemas
-			}
-		}
-		if (metaData.storesUpperCaseIdentifiers()) {
-			tableName = tableName.toUpperCase(Locale.ROOT);
-			schemaName = schemaName == null ? null : schemaName.toUpperCase(Locale.ROOT);
-		} else if (metaData.storesLowerCaseIdentifiers()) {
-			tableName = tableName.toLowerCase(Locale.ROOT);
-			schemaName = schemaName == null ? null : schemaName.toLowerCase(Locale.ROOT);
-		}
-
-		final CaseInsensitiveMap<Object> defaultValues = new CaseInsensitiveMap<>();
-		try (ResultSet resultSet = metaData.getColumns(connection.getCatalog(), schemaName, tableName, "%")) {
-			while (resultSet.next()) {
-				final String columnName = resultSet.getString("COLUMN_NAME");
-				String defaultValue = resultSet.getString("COLUMN_DEF");
-				if (columnName != null && defaultValue != null && !"NULL".equalsIgnoreCase(defaultValue.trim())) {
-					defaultValue = defaultValue.trim();
-					// Text values are quoted, like the values of DbUtilities.getColumnDefaultValues()
-					if (defaultValue.length() >= 2 && defaultValue.startsWith("'") && defaultValue.endsWith("'")) {
-						defaultValue = defaultValue.substring(1, defaultValue.length() - 1).replace("''", "'");
-					}
-					defaultValues.put(columnName.toLowerCase(), defaultValue);
-				}
-			}
-		}
-		return defaultValues;
-	}
-
 	private static JsonObject createTableStructureJsonObject(final Connection connection, final String tablename) throws Exception {
 		final CaseInsensitiveSet keyColumns = DbUtilities.getPrimaryKeyColumns(connection, tablename);
 		final CaseInsensitiveMap<DbColumnType> dbColumns = DbUtilities.getColumnDataTypes(connection, tablename);
 		final List<DatabaseForeignKey> foreignKeys = DbUtilities.getForeignKeys(connection, tablename);
 		final List<DatabaseIndex> indices = DbUtilities.getIndices(connection, tablename);
 		final List<DatabaseConstraint> constraints = DbUtilities.getConstraints(connection, tablename);
-		final CaseInsensitiveMap<Object> defaultValues = getColumnDefaultValues(connection, tablename);
+		final CaseInsensitiveMap<Object> defaultValues = DbUtilities.getColumnDefaultValues(connection, tablename);
 
 		final JsonObject tableJsonObject = new JsonObject();
 
