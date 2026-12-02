@@ -21,6 +21,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import de.soderer.dbexport.DbExport;
+import de.soderer.dbexport.writer.structure.DbStructureSqlWriter;
+import de.soderer.dbexport.writer.structure.PostgreSqlStructureWriter;
+import de.soderer.dbexport.writer.structure.SqlStructureWriter;
 import de.soderer.utilities.DateUtilities;
 import de.soderer.utilities.StringUtilities;
 import de.soderer.utilities.db.data.DbVendor;

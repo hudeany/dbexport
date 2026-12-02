@@ -1,4 +1,4 @@
-package de.soderer.dbexport.writer;
+package de.soderer.dbexport.writer.structure;
 
 import java.io.Writer;
 import java.util.List;
