@@ -893,7 +893,8 @@ public class DbExport extends UpdateableConsoleApplication implements WorkerPare
 			worker.setProgressDisplayDelayMilliseconds(2000);
 			worker.run();
 
-			if (dbExportDefinition.isVerbose()) {
+			// A structure only export exports no data, so lines, data amount and speed would always be 0
+			if (dbExportDefinition.isVerbose() && dbExportDefinition.getExportStructureFilePath() == null) {
 				System.out.println(LangResources.get("exportedlines") + ": " + worker.getOverallExportedLines());
 				System.out.println(LangResources.get("exporteddataamount") + ": " + worker.getOverallExportedDataAmountRaw());
 				if (dbExportDefinition.getCompression() != null) {

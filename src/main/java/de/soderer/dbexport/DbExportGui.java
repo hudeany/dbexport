@@ -1750,13 +1750,20 @@ public class DbExportGui extends UpdateableGuiApplication {
 					resultText += "\n" + LangResources.get("exportedtables") + ": " + Utilities.getHumanReadableInteger(itemsDone, null, Locale.getDefault());
 				}
 
-				resultText += "\n" + LangResources.get("exportedlines") + ": " + Utilities.getHumanReadableInteger((long) worker.getOverallExportedLines(), null, Locale.getDefault());
+				// A structure only export exports no data, so lines, data amount and speed would always be 0
+				final boolean structureOnlyExport = dbExportDefinition.getExportStructureFilePath() != null;
+
+				if (!structureOnlyExport) {
+					resultText += "\n" + LangResources.get("exportedlines") + ": " + Utilities.getHumanReadableInteger((long) worker.getOverallExportedLines(), null, Locale.getDefault());
+				}
 
 				if ("console".equalsIgnoreCase(dbExportDefinition.getOutputpath())) {
 					new QuestionDialog(dbExportGui, DbExport.APPLICATION_NAME, LangResources.get("result") + ":\n" + resultText).withDialogStyle(DialogStyle.INFORMATION).withBackgroundColor(ModernUi.SUCCESS_LIGHT).open();
 				} else if ("gui".equalsIgnoreCase(dbExportDefinition.getOutputpath())) {
 					resultText = new String(worker.getGuiOutputStream().toByteArray(), StandardCharsets.UTF_8) + "\n" + resultText;
 					new QuestionDialog(dbExportGui, DbExport.APPLICATION_NAME, resultText).withDialogStyle(DialogStyle.INFORMATION).open();
+				} else if (structureOnlyExport) {
+					new QuestionDialog(dbExportGui, DbExport.APPLICATION_NAME, LangResources.get("result") + ":\n" + resultText).withDialogStyle(DialogStyle.INFORMATION).withBackgroundColor(ModernUi.SUCCESS_LIGHT).open();
 				} else {
 					resultText += "\n" + LangResources.get("exporteddataamount") + ": " + Utilities.getHumanReadableNumber(worker.getOverallExportedDataAmountRaw(), "Byte", false, 5, false, Locale.getDefault());
 					if (dbExportDefinition.getCompression() != null
