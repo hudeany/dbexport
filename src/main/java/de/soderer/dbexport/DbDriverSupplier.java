@@ -18,10 +18,9 @@ import java.util.Collections;
 import java.util.Properties;
 import java.util.logging.Logger;
 
-import javax.swing.JFileChooser;
-
 import de.soderer.console.SimpleConsoleInput;
 import de.soderer.swing.SwingColor;
+import de.soderer.swing.SwingDialogUtilities;
 import de.soderer.swing.modern.QuestionDialog;
 import de.soderer.utilities.LangResources;
 import de.soderer.utilities.SectionedProperties;
@@ -100,13 +99,9 @@ public class DbDriverSupplier {
 			return new SimpleConsoleInput().withPrompt(LangResources.get("enterDriverFile") + ": ").readInput();
 		} else {
 			new QuestionDialog(parent, applicationName + " database driver", LangResources.get("driverIsMissing", dbVendor.toString() + "(" + dbVendor.getDriverClassName() + ")\nDownload URL: " + DbUtilities.getDownloadUrl(dbVendor), configurationFile), LangResources.get("ok")).withBackgroundColor(SwingColor.LightRed).open();
-			final JFileChooser fileChooser = new JFileChooser();
-			fileChooser.setDialogTitle(applicationName + " " + LangResources.get("driverFileSelectTitle", dbVendor.toString()));
-			if (JFileChooser.APPROVE_OPTION == fileChooser.showOpenDialog(parent)) {
-				return fileChooser.getSelectedFile().toString();
-			} else {
-				return null;
-			}
+			// Driver files are jar files, the filter "all files" stays selectable
+			final File driverFile = SwingDialogUtilities.chooseFileToOpen(parent, applicationName + " " + LangResources.get("driverFileSelectTitle", dbVendor.toString()), System.getProperty("user.home"), "jar");
+			return driverFile == null ? null : driverFile.toString();
 		}
 	}
 

@@ -36,7 +36,6 @@ import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.ImageIcon;
 import javax.swing.JCheckBox;
-import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JPasswordField;
@@ -58,6 +57,8 @@ import de.soderer.network.trustmanager.TrustManagerUtilities;
 import de.soderer.pac.PacScriptParser;
 import de.soderer.pac.utilities.ProxyConfiguration.ProxyConfigurationType;
 import de.soderer.parquet.ParquetCompression;
+import de.soderer.swing.FileDropSupport;
+import de.soderer.swing.SwingDialogUtilities;
 import de.soderer.swing.modern.Button;
 import de.soderer.swing.modern.ButtonStyle;
 import de.soderer.swing.modern.Card;
@@ -361,6 +362,8 @@ public class DbExportGui extends UpdateableGuiApplication {
 			}
 		});
 		dbNamePanel.add(dbNameField);
+		// Database file (SQLite, HSQL) or directory (Derby) can be dropped from the file manager
+		FileDropSupport.install(dbNameField, FileDropSupport.Accept.FILES_AND_DIRECTORIES, droppedFile -> checkButtonStatus());
 		mandatoryParameterPanel.add(dbNamePanel);
 
 		// User Panel
@@ -429,6 +432,7 @@ public class DbExportGui extends UpdateableGuiApplication {
 			}
 		});
 		trustStoreFilePathPanel.add(trustStoreFilePathField);
+		FileDropSupport.install(trustStoreFilePathField, FileDropSupport.Accept.FILES, droppedFile -> checkButtonStatus());
 
 		trustStoreFileButton = createFieldButton(IconKind.FOLDER, LangResources.get("trustStoreFile"));
 		trustStoreFileButton.addActionListener(new ActionListener() {
@@ -532,6 +536,8 @@ public class DbExportGui extends UpdateableGuiApplication {
 		outputpathField.setToolTipText(LangResources.get("outputpath_help"));
 		outputpathField.setPreferredSize(new Dimension(200, outputpathField.getPreferredSize().height));
 		outputpathPanel.add(outputpathField);
+		// Output directory or an existing output file to overwrite
+		FileDropSupport.install(outputpathField, FileDropSupport.Accept.FILES_AND_DIRECTORIES);
 		mandatoryParameterPanel.add(outputpathPanel);
 
 		// CompressionType Pane
@@ -1824,19 +1830,8 @@ public class DbExportGui extends UpdateableGuiApplication {
 				&& NetworkUtilities.checkForNetworkConnection();
 	}
 
-	private File selectFile(String basePath, final String text) {
-		if (StringUtilities.isBlank(basePath)) {
-			basePath = System.getProperty("user.home");
-		} else if (basePath.contains(File.separator)) {
-			basePath = basePath.substring(0, basePath.lastIndexOf(File.separator));
-		}
-
-		final JFileChooser fileChooser = new JFileChooser(basePath);
-		fileChooser.setDialogTitle(DbExport.APPLICATION_NAME + " " + text);
-		if (JFileChooser.APPROVE_OPTION == fileChooser.showOpenDialog(this)) {
-			return fileChooser.getSelectedFile();
-		} else {
-			return null;
-		}
+	private File selectFile(final String currentPath, final String text) {
+		// Starts in the nearest existing directory of the current path
+		return SwingDialogUtilities.chooseFileToOpen(this, DbExport.APPLICATION_NAME + " " + text, StringUtilities.isBlank(currentPath) ? System.getProperty("user.home") : currentPath);
 	}
 }
