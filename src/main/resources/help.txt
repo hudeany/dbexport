@@ -85,3 +85,15 @@ Create TrustStore:
 	
 	truststorefilePath: Filepath to create the TrustStore file in 
 	truststorepassword: Optional password for the created TrustStore (JKS, JavaKeyStore)
+
+SQL structure migration / merge:
+	Usage: java -jar DbExport.jar sqlmigration sourcefile destinationfile outputfile [-merge] [-sortbyschema] [-sortbytable] [-sortbycolumn]
+	
+	Generates a SQL script from two SQL DDL files (e.g. created by "-structure <structurefilename> -x SQL"), no database connection is needed
+	sourcefile: SQL DDL file describing the current (source) database structure
+	destinationfile: SQL DDL file describing the desired (destination) database structure
+	outputfile: SQL file to write the generated script to (an existing file is replaced, must not be one of the input files)
+	-merge: Generate a merge script (merged structure of both files) instead of a migration script (changes from source to destination)
+	-sortbyschema: Output schemas in alphabetical order
+	-sortbytable: Output tables within each schema in alphabetical order
+	-sortbycolumn: Output columns within each table in alphabetical order

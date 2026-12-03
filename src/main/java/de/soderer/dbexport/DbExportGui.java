@@ -957,6 +957,16 @@ public class DbExportGui extends UpdateableGuiApplication {
 		});
 
 
+		// Migration Button: generates a migration or merge script from two SQL structure files (e.g. created by a structure export with format SQL)
+		final Button migrationButton = new Button(LangResources.get("migration"), IconKind.FILE, ButtonStyle.SECONDARY);
+		migrationButton.setToolTipText(LangResources.get("migration_help"));
+		migrationButton.addActionListener(new ActionListener() {
+			@Override
+			public void actionPerformed(final ActionEvent event) {
+				new SqlDdlMigrationDialog(dbExportGui).setVisible(true);
+			}
+		});
+
 		// Close Button
 		final Button closeButton = new Button(LangResources.get("close"), null, ButtonStyle.SECONDARY);
 		closeButton.addActionListener(new ActionListener() {
@@ -1006,13 +1016,17 @@ public class DbExportGui extends UpdateableGuiApplication {
 		cardConstraints.weightx = 0;
 		cardsPanel.add(optionsCard, cardConstraints);
 
-		// Action bar: the main action and close (rightmost) on the right
+		// Action bar: secondary tools on the left, the main action and close (rightmost) on the right
+		final JPanel leftActions = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+		leftActions.setOpaque(false);
+		leftActions.add(migrationButton);
 		final JPanel rightActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
 		rightActions.setOpaque(false);
 		rightActions.add(startButton);
 		rightActions.add(closeButton);
 		final JPanel actionContent = new JPanel(new BorderLayout());
 		actionContent.setOpaque(false);
+		actionContent.add(leftActions, BorderLayout.WEST);
 		actionContent.add(rightActions, BorderLayout.EAST);
 		final Card actionCard = new Card(null, null, 6);
 		actionCard.setContent(actionContent);

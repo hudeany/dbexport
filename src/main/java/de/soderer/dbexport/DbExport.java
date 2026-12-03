@@ -12,6 +12,7 @@ import java.sql.Statement;
 import java.text.NumberFormat;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -31,6 +32,7 @@ import de.soderer.dbexport.console.CreateTrustStoreMenu;
 import de.soderer.dbexport.console.ExportMenu;
 import de.soderer.dbexport.console.HelpMenu;
 import de.soderer.dbexport.console.PreferencesMenu;
+import de.soderer.dbexport.console.SqlMigrationMenu;
 import de.soderer.dbexport.console.UpdateMenu;
 import de.soderer.network.trustmanager.TrustManagerUtilities;
 import de.soderer.pac.PacScriptParser;
@@ -309,6 +311,9 @@ public class DbExport extends UpdateableConsoleApplication implements WorkerPare
 				} else if ("createtruststore".equals(modeKeyword)) {
 					createTrustStore = true;
 					arguments = Utilities.removeItemAtIndex(arguments, 0);
+				} else if ("sqlmigration".equals(modeKeyword)) {
+					// Works on files only, no database connection parameters are read
+					return sqlMigration(Utilities.removeItemAtIndex(arguments, 0));
 				}
 			}
 
@@ -750,6 +755,8 @@ public class DbExport extends UpdateableConsoleApplication implements WorkerPare
 				final CreateTrustStoreMenu createTrustStoreMenu = new CreateTrustStoreMenu(mainMenu, exportMenu.getDbExportDefinition());
 				createTrustStoreMenu.setConnectionTestDefinition(connectionTestDefinition);
 				@SuppressWarnings("unused")
+				final SqlMigrationMenu sqlMigrationMenu = new SqlMigrationMenu(mainMenu);
+				@SuppressWarnings("unused")
 				final UpdateMenu updateMenu = new UpdateMenu(mainMenu);
 				@SuppressWarnings("unused")
 				final HelpMenu helpMenu = new HelpMenu(mainMenu);
@@ -929,6 +936,51 @@ public class DbExport extends UpdateableConsoleApplication implements WorkerPare
 		if (verbose) {
 			exception.printStackTrace();
 		}
+	}
+
+	/**
+	 * Command line mode "sqlmigration": generates a migration or merge script from two SQL DDL files.
+	 *
+	 * @param arguments sourcefile destinationfile outputfile and the optional flags -merge, -sortbyschema, -sortbytable, -sortbycolumn
+	 * @return 0 on success, 1 on errors
+	 * @throws ParameterException if the parameters are invalid
+	 * @throws Exception if reading, parsing or writing fails
+	 */
+	private static int sqlMigration(final String[] arguments) throws Exception {
+		boolean merge = false;
+		boolean sortBySchema = false;
+		boolean sortByTable = false;
+		boolean sortByColumn = false;
+		final List<String> files = new ArrayList<>();
+		for (final String argument : arguments) {
+			final String lowerCaseArgument = argument.toLowerCase(Locale.ROOT);
+			if ("-merge".equals(lowerCaseArgument)) {
+				merge = true;
+			} else if ("-sortbyschema".equals(lowerCaseArgument)) {
+				sortBySchema = true;
+			} else if ("-sortbytable".equals(lowerCaseArgument)) {
+				sortByTable = true;
+			} else if ("-sortbycolumn".equals(lowerCaseArgument)) {
+				sortByColumn = true;
+			} else if (argument.startsWith("-")) {
+				throw new ParameterException(argument, "Invalid parameter for sqlmigration");
+			} else {
+				files.add(argument);
+			}
+		}
+		if (files.size() != 3) {
+			throw new ParameterException("sqlmigration", "Expected parameters: sourcefile destinationfile outputfile [-merge] [-sortbyschema] [-sortbytable] [-sortbycolumn]");
+		}
+
+		final File outputFile = new File(Utilities.replaceUsersHome(files.get(2)));
+		try {
+			SqlStructureMigration.generate(new File(Utilities.replaceUsersHome(files.get(0))), new File(Utilities.replaceUsersHome(files.get(1))), outputFile, merge, sortBySchema, sortByTable, sortByColumn);
+		} catch (final DbExportException e) {
+			System.err.println(e.getMessage());
+			return 1;
+		}
+		System.out.println((merge ? "Merge DDL" : "Migration script") + " written to file '" + outputFile.getAbsolutePath() + "'");
+		return 0;
 	}
 
 	private static int connectionTest(final ConnectionTestDefinition connectionTestDefinition) {
