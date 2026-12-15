@@ -28,7 +28,7 @@
 	<classpathentry kind="lib" path="lib/soderer-applicationbase-26.0.71.jar"/>
 	<classpathentry kind="lib" path="lib/soderer-console-26.0.19.jar"/>
 	<classpathentry kind="lib" path="lib/soderer-swing-26.0.59.jar"/>
-	<classpathentry kind="lib" path="lib/soderer-utilities-26.3.10.jar"/>
+	<classpathentry kind="lib" path="lib/soderer-utilities-26.3.11.jar"/>
 	<classpathentry kind="lib" path="lib/jna-5.19.1.jar"/>
 	<classpathentry kind="lib" path="lib/soderer-zip-26.0.15.jar"/>
 	<classpathentry kind="lib" path="lib_db/mysql-connector-j-26.7.0.jar"/>
