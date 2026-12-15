@@ -32,7 +32,7 @@
 	<property name="dbutilities.version" value="26.1.16" />
 	<property name="soderer-console.version" value="26.0.19" />
 	<property name="soderer-swing.version" value="26.0.59" />
-	<property name="soderer-applicationbase.version" value="26.0.71" />
+	<property name="soderer-applicationbase.version" value="26.0.72" />
 	<property name="soderer-utilities.version" value="26.3.11" />
 	<property name="soderer-zip.version" value="26.0.15" />
 	<property name="mariadb-java-client.version" value="3.5.10" />
