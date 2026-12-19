@@ -63,7 +63,7 @@ public class DbExport extends UpdateableConsoleApplication implements WorkerPare
 	public static final String APPLICATION_STARTUPCLASS_NAME = "de-soderer-DbExport";
 
 	/** The Constant VERSION_RESOURCE_FILE, which contains version number and versioninfo download url. */
-	public static final String VERSION_RESOURCE_FILE = "/version.txt";
+	public static final String VERSION_RESOURCE_FILE = "/application_version.txt";
 
 	/**
 	 * Resource file containing the help text.
@@ -80,13 +80,13 @@ public class DbExport extends UpdateableConsoleApplication implements WorkerPare
 	/** The Constant SECURE_PREFERENCES_FILE. */
 	public static final File SECURE_PREFERENCES_FILE = new File(System.getProperty("user.home") + File.separator + "." + APPLICATION_NAME + File.separator + "." + APPLICATION_NAME + ".secpref");
 
-	/** The version is filled in at application start from the version.txt file. */
+	/** The version is filled in at application start from the application_version.txt file. */
 	public static Version VERSION = null;
 
-	/** The version build time is filled in at application start from the version.txt file */
+	/** The version build time is filled in at application start from the application_version.txt file */
 	public static LocalDateTime VERSION_BUILDTIME = null;
 
-	/** The versioninfo download url is filled in at application start from the version.txt file. */
+	/** The versioninfo download url is filled in at application start from the application_version.txt file. */
 	public static String VERSIONINFO_DOWNLOAD_URL = null;
 
 	/** Trusted CA certificate for updates **/
@@ -109,7 +109,7 @@ public class DbExport extends UpdateableConsoleApplication implements WorkerPare
 	 * @return the formatted build time in brackets, or an empty string, if the version file contains no build time
 	 */
 	public static String getBuildTimeText() {
-		// The build time is optional in version.txt, so it must not break the help output
+		// The build time is optional in application_version.txt, so it must not break the help output
 		return VERSION_BUILDTIME == null ? "" : " (" + DateUtilities.formatDate(DateUtilities.YYYY_MM_DD_HHMMSS, VERSION_BUILDTIME) + ")";
 	}
 
@@ -238,8 +238,8 @@ public class DbExport extends UpdateableConsoleApplication implements WorkerPare
 				TRUSTED_UPDATE_CA_CERTIFICATES = versionInfoLines.get(3);
 			}
 		} catch (@SuppressWarnings("unused") final Exception e) {
-			// Without the version.txt file we may not go on
-			System.err.println("Invalid version.txt");
+			// Without the application_version.txt file we may not go on
+			System.err.println("Invalid application_version.txt");
 			return 1;
 		}
 

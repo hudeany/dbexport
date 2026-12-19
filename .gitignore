@@ -5,6 +5,6 @@
 /lib_db/
 /lib_test/
 /lib_sources/
-/src/main/resources/version.txt
+/src/main/resources/application_version.txt
 /lib_build/
 /build.version
