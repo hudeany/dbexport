@@ -15,7 +15,7 @@
 	<property name="commons-collections4.version" value="4.6.0" />
 	<property name="commons-compress.version" value="1.28.0" />
 	<property name="commons-io.version" value="2.22.0" />
-	<property name="commons-lang3.version" value="3.21.0" />
+	<property name="commons-lang3.version" value="3.22.0" />
 	<property name="commons-math3.version" value="3.6.1" />
 	<property name="jna.version" value="5.19.1" />
 	<property name="log4j.version" value="2.26.1" />
@@ -35,16 +35,16 @@
 	<property name="soderer-applicationbase.version" value="26.0.74" />
 	<property name="soderer-utilities.version" value="26.3.12" />
 	<property name="soderer-zip.version" value="26.0.15" />
-	<property name="mariadb-java-client.version" value="3.5.10" />
-	<property name="mysql-connector-j.version" value="26.7.0" />
+	<property name="mariadb-java-client.version" value="3.5.11" />
+	<property name="mysql-connector-j.version" value="26.10.0" />
 	<property name="hsqldb.version" value="2.7.4" />
-	<property name="mssql-jdbc.version" value="13.6.1.jre8" />
-	<property name="postgresql.version" value="42.7.14" />
-	<property name="sqlite-jdbc.version" value="3.53.4.0" />
-	<property name="ojdbc11.version" value="23.26.3.0.0" />
-	<property name="orai18n.version" value="23.26.3.0.0" />
+	<property name="mssql-jdbc.version" value="13.6.3.jre8" />
+	<property name="postgresql.version" value="42.7.15" />
+	<property name="sqlite-jdbc.version" value="3.55.0.0" />
+	<property name="ojdbc11.version" value="23.26.4.0.0" />
+	<property name="orai18n.version" value="23.26.4.0.0" />
 	<property name="derby.version" value="10.17.1.0" />
-	<property name="bouncycastle.version" value="1.86" />
+	<property name="bouncycastle.version" value="1.87" />
 
 	<patternset id="application.resources">
 		<include name="**/LanguageProperties*.properties" />

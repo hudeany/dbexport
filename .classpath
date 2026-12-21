@@ -31,9 +31,9 @@
 	<classpathentry kind="lib" path="lib/soderer-utilities-26.3.12.jar"/>
 	<classpathentry kind="lib" path="lib/jna-5.19.1.jar"/>
 	<classpathentry kind="lib" path="lib/soderer-zip-26.0.15.jar"/>
-	<classpathentry kind="lib" path="lib_db/mysql-connector-j-26.7.0.jar"/>
-	<classpathentry kind="lib" path="lib/commons-lang3-3.21.0.jar"/>
-	<classpathentry kind="lib" path="lib/bcprov-jdk18on-1.86.jar"/>
+	<classpathentry kind="lib" path="lib_db/mysql-connector-j-26.10.0.jar"/>
+	<classpathentry kind="lib" path="lib/commons-lang3-3.22.0.jar"/>
+	<classpathentry kind="lib" path="lib/bcprov-jdk18on-1.87.jar"/>
 	<classpathentry kind="con" path="org.eclipse.jdt.launching.JRE_CONTAINER">
 		<attributes>
 			<attribute name="module" value="true"/>
@@ -43,12 +43,12 @@
 	<classpathentry kind="lib" path="lib_db/derbyshared-10.17.1.0.jar"/>
 	<classpathentry kind="lib" path="lib_db/derbytools-10.17.1.0.jar"/>
 	<classpathentry kind="lib" path="lib_db/hsqldb-2.7.4.jar"/>
-	<classpathentry kind="lib" path="lib_db/mariadb-java-client-3.5.10.jar"/>
-	<classpathentry kind="lib" path="lib_db/mssql-jdbc-13.6.1.jre8.jar"/>
-	<classpathentry kind="lib" path="lib_db/ojdbc11-23.26.3.0.0.jar"/>
-	<classpathentry kind="lib" path="lib_db/orai18n-23.26.3.0.0.jar"/>
-	<classpathentry kind="lib" path="lib_db/postgresql-42.7.14.jar"/>
-	<classpathentry kind="lib" path="lib_db/sqlite-jdbc-3.53.4.0.jar"/>
+	<classpathentry kind="lib" path="lib_db/mariadb-java-client-3.5.11.jar"/>
+	<classpathentry kind="lib" path="lib_db/mssql-jdbc-13.6.3.jre8.jar"/>
+	<classpathentry kind="lib" path="lib_db/ojdbc11-23.26.4.0.0.jar"/>
+	<classpathentry kind="lib" path="lib_db/orai18n-23.26.4.0.0.jar"/>
+	<classpathentry kind="lib" path="lib_db/postgresql-42.7.15.jar"/>
+	<classpathentry kind="lib" path="lib_db/sqlite-jdbc-3.55.0.0.jar"/>
 	<classpathentry kind="con" path="org.eclipse.jdt.junit.JUNIT_CONTAINER/6"/>
 	<classpathentry kind="output" path="bin"/>
 </classpath>
