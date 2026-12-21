@@ -19,7 +19,7 @@
 	<property name="commons-math3.version" value="3.6.1" />
 	<property name="jna.version" value="5.19.1" />
 	<property name="log4j.version" value="2.26.1" />
-	<property name="poi.version" value="5.5.1" />
+	<property name="poi.version" value="6.0.1" />
 	<property name="xmlbeans.version" value="5.4.1" />
 	<property name="zip4j.version" value="2.12.0" />
 	<property name="kdbx.version" value="26.1.13" />
@@ -35,7 +35,7 @@
 	<property name="soderer-applicationbase.version" value="26.0.74" />
 	<property name="soderer-utilities.version" value="26.3.12" />
 	<property name="soderer-zip.version" value="26.0.15" />
-	<property name="mariadb-java-client.version" value="3.5.11" />
+	<property name="mariadb-java-client.version" value="4.0.0" />
 	<property name="mysql-connector-j.version" value="26.10.0" />
 	<property name="hsqldb.version" value="2.7.4" />
 	<property name="mssql-jdbc.version" value="13.6.3.jre8" />
